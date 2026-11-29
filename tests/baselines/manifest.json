@@ -17,13 +17,13 @@
     },
     {
       "name": "single.backup_conf",
-      "sha256": "91c28f1cfe61319cd5f4cc3a3ea2b2b7849e43b190429eb100431354a25adc9d",
+      "sha256": "f9be00f679cac9ef5c48e2a019525dcfa352f665c5acf1da18e92175304c99e2",
       "desc": "A 单机 / packer.gen_backup_conf",
       "file": "single.backup_conf.txt"
     },
     {
       "name": "single.manifest_sh",
-      "sha256": "26daabf8fc84b2946e318c296fe20b7650b1fca09d22e70686087a2c47ec21fd",
+      "sha256": "4f661475f02b9b2e64b7629f24ea96a9f33d44bf86a071e9afed4028acbf41bf",
       "desc": "A 单机 / packer.gen_manifest_sh (固定 bundle_name/client_img)",
       "file": "single.manifest_sh.txt"
     },
@@ -47,13 +47,13 @@
     },
     {
       "name": "multi.backup_conf",
-      "sha256": "91c28f1cfe61319cd5f4cc3a3ea2b2b7849e43b190429eb100431354a25adc9d",
+      "sha256": "f9be00f679cac9ef5c48e2a019525dcfa352f665c5acf1da18e92175304c99e2",
       "desc": "B 多机 / packer.gen_backup_conf",
       "file": "multi.backup_conf.txt"
     },
     {
       "name": "multi.manifest_sh",
-      "sha256": "d497218182c73c5a2bbf41c9fb17ff5f9442011a7408cb221b082929ab790c9c",
+      "sha256": "bf35e4b2ff6cf426868ec64025f6b504fe65b2d163652626ba16cf9857e3b7d7",
       "desc": "B 多机 / packer.gen_manifest_sh (NODES_COUNT 来自 gen_nodes)",
       "file": "multi.manifest_sh.txt"
     },
@@ -65,13 +65,13 @@
     },
     {
       "name": "multi.node_install.db-master",
-      "sha256": "309b9b905996f8511c80d5f3503e06d726376694060c0e9feada08fb6ac77fd2",
+      "sha256": "f908563b673479d8f741cdd86d0ce6b5693548b2fe9c393feadb1105be3097be",
       "desc": "B 多机 节点 db-master / packer.gen_node_install_sh",
       "file": "multi.node_install.db-master.txt"
     },
     {
       "name": "multi.node_install.db-replica",
-      "sha256": "df75e6043acf48beae73ee783c3ae172179deb95778d1bedea8277e68081ce56",
+      "sha256": "703ce47449ce16ec4ae051b10293b6900f296b6544f955c6c2952fa6d4fd96bc",
       "desc": "B 多机 节点 db-replica / packer.gen_node_install_sh",
       "file": "multi.node_install.db-replica.txt"
     },
@@ -89,7 +89,7 @@
     },
     {
       "name": "java.manifest_sh",
-      "sha256": "be16bc4571bfd2effd5156ccec8b9d87be39d44783e7d4eba14196a0a42afe75",
+      "sha256": "4ac055c672b35df0a9a2768ef20ac333548cf6656637d3bb92e08fbb428e1d09",
       "desc": "C 纯 Java 节点 / packer.gen_manifest_sh (JAVA_ENABLED/NODES_COUNT)",
       "file": "java.manifest_sh.txt"
     },

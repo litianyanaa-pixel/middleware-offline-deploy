@@ -34,6 +34,9 @@
 - **打包进度可视化**：仓库已有的物料自动跳过下载并逐项打 ✓（「已缓存 N/M」统计），缺失物料逐个显示
   独立下载子进度条（字节 / 个数 / 不确定进度三种形态）；缺失的中间件镜像打包时自动 docker pull+save
   补齐到仓库，不再直接报错拦截
+- **打包记录落库**：打包历史、过程日志、配置模板进本地 SQLite（`mw_packer.db`，纯标准库零依赖，
+  单文件随目录迁移）——失败的打包也留得住配置现场；历史抽屉点「详情」回看当时的**脱敏配置快照与
+  物料清单**（密码一律打码，明文不落库）；整套配置可按名存为模板，换机一键载入
 - **幂等可重跑**：deploy.sh 重复执行安全——已装 Docker 跳过、已有表跳过导库、自己的端口占用放行、旧配置自动备份
 - **增量升级**：重跑 deploy.sh 自动对比新旧编排，明确列出"将重建/新增/移除/保持"的服务清单，
   未变更的服务不重建，被移除的服务自动清理孤儿容器
@@ -68,6 +71,8 @@
 **反向代理向导**（勾选 NGINX 后出现）：按站点配置静态前端 + 接口转发，或整站反代；WebSocket、上传限制、HTTPS 证书上传、真实 IP 还原都是开关项。
 
 ![反向代理向导](docs/images/zh/ui-proxy.png)
+
+**NGINX 子配置**（勾选 NGINX 后出现）：可新增多个自定义配置文件，直接把 nginx 配置片段（server / upstream / location 等，http 上下文）粘贴进去；打包时逐段落为 `nginx/conf/<名称>.conf`，容器内挂载为 `/etc/nginx/conf.d/<名称>.conf`，启动即被 `include` 生效。服务器上手工改过的文件，重新部署时不会被覆盖（保留原文件并附 `.packer-new`）。
 
 **账号密码**：所有密码支持随机生成与强度提示；部署后以 600 权限存于 `.env`。
 
@@ -113,7 +118,12 @@ python3 packer.py           # Linux/macOS 上若只有 python3 命令
 设密码（可随机生成）→ Nacos/XXL-Job 选数据库 → 配置备份策略 → 生成预览 → 开始打包。
 
 - 产物：`dist/<项目名>-<架构>-<日期>-<时分>-offline.tar.gz`，同名 `.sha256` 校验文件一并生成
-- 配置自动保存在浏览器本地，下次打开自动恢复；右上角可导出/导入 JSON 配置，方便团队复用
+- 配置自动保存在浏览器本地，下次打开自动恢复；右上角可导出/导入 JSON 配置，也可整套配置按名
+  **存为本地模板**（存于打包端数据库，见下条）一键载入回填
+- 打包记录/过程日志/物料快照落在本地 `mw_packer.db`（SQLite 单文件，首次使用自动建库，
+  随目录拷贝即迁移）：历史抽屉可按状态/架构/名称过滤，点「详情」回看当时的脱敏配置与物料清单；
+  保留最近 200 条自动裁剪；表关系与字段设计见
+  [docs/数据库设计说明书.md](docs/数据库设计说明书.md)
 - 本机装有 docker 时会自动执行 `docker compose config` 校验生成的编排文件
 
 **关于本机 Docker**：目标服务器的 Docker/Compose 由 `deploy.sh` 从离线包里的静态二进制安装，
@@ -244,14 +254,17 @@ docker compose down            # 停止(数据目录保留, 不删除)
 ```bash
 cd /data/middleware
 ./backup.sh                 # 手工全量备份(按库分文件 gzip, 排除系统库)
+./backup.sh mysql_ext       # 只备份外部 MySQL 库(需勾选 MySQL 客户端并启用外部库备份)
 ./restore.sh list           # 列出全部备份(大小/时间)
 ./restore.sh mysql8 app_db  # 恢复该库最近一份备份
 ./restore.sh mysql8 app_db app_20260901_030000.sql.gz   # 恢复指定文件
+./restore.sh mysql_ext app_db   # 恢复外部库备份(经 mysql_client 容器导回原实例)
 ```
 
 - 恢复前自动把目标库当前内容做一次安全备份（`pre_restore_*.sql.gz`）
 - 交互确认可加 `--yes` 跳过；backup.sh 与 restore.sh 共用文件锁，不会互相踩
-- 当前备份/恢复仅覆盖 MySQL；PostgreSQL 插件暂未纳入，需要时可按 `pg_dumpall` 思路扩展
+- 引擎矩阵：本地 MySQL / 外部 MySQL(勾选 MySQL 客户端时出现，连接信息随 backup.conf 落盘) /
+  PostgreSQL / MongoDB；各引擎独立的 开关/星期/时间/保留份数
 
 ## 四、维护（升级中间件 / 新增中间件）
 
@@ -259,6 +272,35 @@ cd /data/middleware
 1. 新镜像放进 `warehouse/images/<中间件>/<版本>/<架构>.tar`
 2. 改 `versions.json` 对应条目（版本号、路径、端口默认值）
 3. 重新打包即可
+
+### 中间件多版本选择（通用机制）
+`versions.json` 的服务条目可选声明 `versions` 字典，打包页卡片上的版本号会变成**下拉框**，
+选中即按该版本出镜像与物料。当前支持多版本：NGINX(1.31.5/1.31.8/1.31.10)、Redis(8.8.2/8.10.3)、
+XXL-Job(3.3.0/3.4.0/3.5.0)、Nacos(v3.2.4/v3.3.0)、RabbitMQ(4.3.5/4.4.0-management)：
+
+```json
+"nginx": {
+  "tag": "1.31.5",
+  "images": { "amd64": "warehouse/images/nginx/1.31.5/amd64.tar", "...": "..." },
+  "versions": {
+    "1.31.5": { "images": { "amd64": "warehouse/images/nginx/1.31.5/amd64.tar", "...": "..." } },
+    "1.31.8": { "images": { "amd64": "warehouse/images/nginx/1.31.8/amd64.tar", "...": "..." } },
+    "1.31.10": { "images": { "amd64": "warehouse/images/nginx/1.31.10/amd64.tar", "...": "..." } }
+  }
+}
+```
+
+- `tag`/`images` 始终是默认版本；不声明 `versions` 的服务行为不变
+- 所选版本的镜像 tar 需在仓库（缺料时打包器给出缺失清单；打包机有 Docker 会在打包时自动拉取补齐；
+  打包机没有 Docker 时可用 `tools/fetch_images.py` 从任意有 Docker 的服务器远程拉取补料）
+- 版本选择写入 `service_versions` 配置并纳入包内契约指纹：换版本重部署会触发变更检测
+- compose / 多机节点 / images.txt / 物料检查 / Nacos 建表 SQL（按所选版本从对应镜像提取并缓存）全链路跟随
+
+#### XXL-Job 跨版本升级（3.3.0 → 3.4.0 → 3.5.0）
+选 3.4.0/3.5.0 时打包器随包携带升级脚本（`sql/xxl-job-upgrade-*.sql`），deploy.sh 在目标库
+**已有表**时自动幂等执行（`mysql -f`，"已存在"类报错可忽略）；新库导完基础 schema 后同样执行一遍补齐索引。
+3.5.0 起执行器注册令牌落库（`xxl_job_group.access_token`），打包器会把 SQL 种子值与升级脚本统一替换为
+登记的 XXL-Job accessToken，保证与容器的 `--xxl.job.accessToken` 一致，执行器注册不会被拒。
 
 ### 新增中间件（可插拔接口）
 1. 把镜像按架构放到 `warehouse/images/<中间件>/<版本>/<架构>.tar`
@@ -272,6 +314,7 @@ cd /data/middleware
 | 插件 | 版本 | 默认端口 | 说明 |
 |---|---|---|---|
 | PostgreSQL | 15.19 | 15432 | compose 自带 `pg_isready` 健康检查 |
+| MySQL 客户端 | 8.0.46 | - | 仅 mysql/mysqldump 命令行客户端，不部署数据库服务端；复用 MySQL 8.0 镜像 tar，可连 5.7/8.0 服务端（见下文「仅安装 MySQL 客户端」） |
 | RabbitMQ | 4.3.5-management | 5672 / 15672 | AMQP + 管理控制台，账号密码见 `.env` |
 | MongoDB | 8.0.30 | 27017 | 稳定版 8.0.x，root 账号仅首次初始化数据目录时生效 |
 | Prometheus | v3.14.0 | 9090 | 镜像内置默认抓取配置，数据保留 15 天 |
@@ -300,6 +343,27 @@ cd /data/middleware
   广播地址部署时自动改写为服务器真实 IP——跨宿主机客户端（如 Canal）直接可用。
   部署后可在 `.env` 中扩展多用户（`KAFKA_CLIENT_USERS/KAFKA_CLIENT_PASSWORDS` 逗号分隔，数量一致）。
 - 注意：MySQL/Redis 的从库与主库**同批首次部署**时才自动全量同步；给已有数据的主库"补挂"从库需手工迁移数据。
+
+### 仅安装 MySQL 客户端（连接远程数据库）
+
+只需要 `mysql` / `mysqldump` 命令连（远程）数据库、不需要本地跑完整数据库实例时，
+勾选数据库分类下的 **MySQL 客户端** 卡片即可（不必勾选 MySQL 8.0 / 5.7）：
+
+- 不建端口映射、不落数据目录、不要求 MySQL root 密码；仅部署一个 host 网络的常驻轻容器
+  （`sleep infinity`，空闲内存占用极小），镜像复用 MySQL 8.0 同一份离线 tar（可连 5.7 / 8.0 服务端）
+- `deploy.sh` 自动在 `/usr/local/bin` 安装 `mysql` / `mysqldump` 包装命令（不会覆盖系统已有同名命令，
+  `uninstall.sh` 只清理本工具安装的包装），部署后直接使用：
+
+  ```bash
+  mysql -h<数据库IP> -P3306 -uroot -p
+  mysqldump -h<数据库IP> ... > dump.sql    # 管道导入/导出同样支持
+  # 不想用包装命令时: docker exec -it mysql_client mysql ...
+  ```
+
+- 与 Nacos/XXL-Job 的**外部数据库**组合时，部署脚本导表自动复用该客户端镜像（`MYSQL_CLIENT_IMG` 已就绪）
+- 勾选客户端后，备份区出现**外部 MySQL** 引擎：填外部实例的地址/端口/账号/密码即可定时
+  `mysqldump` 备份其全部业务库（按库分文件、独立保留份数，经 mysql_client 容器远程执行，
+  密码以 600 权限存于 backup.conf）；恢复用 `./restore.sh mysql_ext <库名>`
 
 ### 多机部署（跨服务器主从 / 集群）
 
@@ -423,6 +487,7 @@ warehouse/images/postgres/15.19/arm64.tar   ← postgres-15.19-arm64.tar 放这�
 │   ├── catalog.py             #   versions.json + plugins/ 插件合并加载
 │   ├── paths.py / util.py / progress.py    #   路径约定 / 通用工具 / 进度回调
 │   ├── nacos_sql.py / nginx_conf.py        #   Nacos SQL 派生 / nginx 配置生成
+│   ├── store.py               #   本地 SQLite 存储(打包记录/过程日志/物料快照/配置模板)
 │   └── web.py / cli.py        #   本地 Web 界面 / CLI 入口
 ├── packer.html                # Web 界面(单文件交付形态, 由 webui/ 构建生成)
 ├── webui/                     # ★ UI 源文件: template.html(结构) / style.css / app.js
@@ -529,5 +594,6 @@ Python3 / Docker Engine / Go 1.25+），`--cn` 走国内源（golang.google.cn +
 | [docs/真机重建-进行时.md](docs/真机重建-进行时.md) | 真机验证时间线（K8s 集群/中间件 20 服务/多机主从） |
 | [docs/e2e-docker-全流程测试报告.md](docs/e2e-docker-全流程测试报告.md) | 容器化多机 E2E 测试报告 |
 | [docs/kk-功能对照.md](docs/kk-功能对照.md) | 与 Ansible 的能力对照 |
+| [docs/数据库设计说明书.md](docs/数据库设计说明书.md) | 打包端 SQLite 数据库设计说明书（表关系/逐表结构/隐私边界与失败语义等设计决策） |
 | [CHANGELOG.md](CHANGELOG.md) | 版本变更记录 |
 | [Releases](https://github.com/litianyanaa-pixel/middleware-offline-deploy/releases) | 版本发布与更新说明; 提供**已编译的 kk 二进制**(amd64/arm64)下载 |

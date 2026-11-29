@@ -26,6 +26,10 @@ MARKERS = {
 }
 TARGETS = [BASE / "packer.html", BASE / "docs" / "packer.html"]
 VERSIONS_JS_TARGETS = [BASE / "versions.js", BASE / "docs" / "versions.js"]
+# logos.js 是 packer.html 的外链脚本(file:// 双击直开时无法走 /logos.js 路由),
+# 源在 packer_logos.js, 构建时同步到两个发布位置, 缺失会导致静态模式下全部卡片退化为字母头像
+LOGOS_JS_SRC = BASE / "packer_logos.js"
+LOGOS_JS_TARGETS = [BASE / "logos.js", BASE / "docs" / "logos.js"]
 
 
 def build_html():
@@ -58,24 +62,43 @@ def build_versions_js():
             "改目录请跑 --dump-catalog 后重新构建 */\nwindow.PACKER_VERSIONS=" + body + ";\n").encode("utf-8")
 
 
+def build_logos_js():
+    """读取 logo 源文件。packer_logos.js 是 logo 的唯一源, 曾经的教训: 源被误删后这里
+    静默回退成空占位 const LOGOS={} 覆盖了发布文件, 下一次"从发布文件恢复源"就把空内容
+    固化回了源 —— 全部品牌 logo 丢失且无人察觉。现在缺失/过小直接拒绝构建, 并给出恢复途径。"""
+    if not LOGOS_JS_SRC.is_file() or len(LOGOS_JS_SRC.read_bytes()) < 1024:
+        raise SystemExit(
+            "packer_logos.js 缺失或为空占位(<1KB), 它是各中间件品牌 logo 的唯一源文件, "
+            "拒绝用空内容覆盖 logos.js / docs/logos.js。"
+            "误删可从在线演示站拉回: "
+            "https://raw.githubusercontent.com/litianyanaa-pixel/middleware-offline-deploy/main/docs/logos.js")
+    return LOGOS_JS_SRC.read_bytes()
+
+
 def main():
     check_only = "--check" in sys.argv[1:]
     html = build_html()
     vjs = build_versions_js()
+    logos = build_logos_js()
     stale = [str(t.relative_to(BASE)) for t in TARGETS if t.read_bytes() != html]
     stale += [str(t.relative_to(BASE)) for t in VERSIONS_JS_TARGETS
               if not t.exists() or t.read_bytes() != vjs]
+    stale += [str(t.relative_to(BASE)) for t in LOGOS_JS_TARGETS
+              if not t.exists() or t.read_bytes() != logos]
     if check_only:
         if stale:
             print("不同步: %s (请运行 python build_webui.py)" % ", ".join(stale))
             return 1
-        print("packer.html / versions.js 与 webui/ 源文件同步")
+        print("packer.html / versions.js / logos.js 与源文件同步")
         return 0
     for t in TARGETS:
         t.write_bytes(html)
         print("已写入 %s" % t.relative_to(BASE))
     for t in VERSIONS_JS_TARGETS:
         t.write_bytes(vjs)
+        print("已写入 %s" % t.relative_to(BASE))
+    for t in LOGOS_JS_TARGETS:
+        t.write_bytes(logos)
         print("已写入 %s" % t.relative_to(BASE))
     return 0
 

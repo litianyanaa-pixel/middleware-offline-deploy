@@ -6,6 +6,8 @@ PostgreSQL 中间件插件
   warehouse/images/postgres/15.19/amd64.tar
   warehouse/images/postgres/15.19/arm64.tar
 """
+from packerlib.util import svc_image, env_quote
+
 SERVICE_KEY = "postgres"
 
 META = {
@@ -55,17 +57,14 @@ def compose_block(cfg, ports, ctx):
     networks:
       - app-network""" % {
         "svc": SERVICE_KEY,
-        "image": "%s:%s" % (META["image"], META["tag"]),
+        "image": svc_image(cfg, SERVICE_KEY, META),
         "port": ports["pgsql"],
         "extra_ports": ctx["extra_ports_lines"](SERVICE_KEY),
     }
 
 
 def env_lines(cfg, ports, ctx):
-    # 与 packer.env_quote 同规则: 含 # 或空格时加双引号
-    v = str(ctx["secrets"].get("POSTGRES_PASSWORD", ""))
-    q = '"%s"' % v if ("#" in v or " " in v) else v
-    return ["POSTGRES_PASSWORD=%s" % q]
+    return ["POSTGRES_PASSWORD=%s" % env_quote(ctx["secrets"].get("POSTGRES_PASSWORD", ""))]
 
 
 def summary_lines(cfg, ports, ctx):

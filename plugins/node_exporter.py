@@ -6,6 +6,8 @@ Node Exporter 插件 (主机指标采集, 配合 Prometheus + Grafana)
   warehouse/images/node-exporter/v1.12.1/amd64.tar
   warehouse/images/node-exporter/v1.12.1/arm64.tar
 """
+from packerlib.util import svc_image
+
 SERVICE_KEY = "node-exporter"
 
 META = {
@@ -50,7 +52,7 @@ def compose_block(cfg, ports, ctx):
     networks:
       - app-network""" % {
         "svc": SERVICE_KEY,
-        "image": "%s:%s" % (META["image"], META["tag"]),
+        "image": svc_image(cfg, SERVICE_KEY, META),
         "port": ports["metrics"],
     }
 

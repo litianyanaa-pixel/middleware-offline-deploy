@@ -38,6 +38,8 @@ conf_files 文件头约定: 首行含 "由打包器生成" 且不含 "只补齐"
 新包默认配置另存为 <文件名>.packer-new, 便于人工合并。
 """
 
+from packerlib.util import svc_image
+
 SERVICE_KEY = "elasticsearch"
 
 META = {
@@ -83,7 +85,7 @@ def compose_block(cfg, ports, ctx):
       - app-network""" % {
         "svc": SERVICE_KEY,
         "cname": META.get("container_name", SERVICE_KEY),
-        "image": "%s:%s" % (META["image"], META["tag"]),
+        "image": svc_image(cfg, SERVICE_KEY, META),
         "http": ports["es_http"],
         "extra_ports": ctx["extra_ports_lines"](SERVICE_KEY),
     }

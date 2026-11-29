@@ -33,4 +33,5 @@ NACOS_IMPORT=0
 XXL_IMPORT=0
 BACKUP_CRONS=()
 BACKUP_DIR='/data/backup/db'
+XXL_UPGRADES=()
 SUMMARY_LINES=('NGINX        http://__IP__:80   (配置目录 /data/mw/nginx)' 'MySQL 8.0    __IP__:13307  mysql -h<ip> -P13307 -uroot' 'Redis        __IP__:16379')

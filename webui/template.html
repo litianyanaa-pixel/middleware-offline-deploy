@@ -24,6 +24,7 @@
       <button class="tbtn" id="btnLang" title="切换语言 / Switch language">EN</button>
       <button class="tbtn" id="btnExport">保存配置</button>
       <button class="tbtn" id="btnImport">导入配置</button>
+      <button class="tbtn" id="btnTpl" data-i18n="btnTpl">配置模板</button>
       <button class="tbtn" id="btnWh">物料仓库<b class="wbadge" id="badgeWh"></b></button>
       <button class="tbtn" id="btnOut">历史产物</button>
       <input type="file" id="importFile" accept=".json" class="hidden">
@@ -75,12 +76,59 @@
     <div class="dw-wrap hidden" id="dw-out">
       <div class="dw-mask" data-dwclose></div>
       <aside class="dw">
-        <div class="dw-head"><b>历史产物</b><span class="hint">dist/ 目录 · 传输后可用 .sha256 校验完整性</span>
+        <div class="dw-head"><b>历史产物</b><span class="hint" data-i18n="histHint">打包记录入库保存 · 传输后可用 .sha256 校验完整性</span>
+          <button class="mini" id="btnOpenDist" data-i18n="btnOpenDist">打开目录</button>
           <button class="dw-x" data-dwclose title="关闭 (Esc)">×</button></div>
         <div class="dw-body">
+          <div class="fbar">
+            <div class="fgroup" id="histStatus">
+              <button data-s="" class="on" data-i18n="histAll">全部</button>
+              <button data-s="success" data-i18n="histOk">成功</button>
+              <button data-s="failed" data-i18n="histFail">失败</button>
+              <button data-s="running" data-i18n="histRun">进行中</button>
+            </div>
+            <input type="text" id="histQ" data-i18n-ph="histQPh" placeholder="按产物名/项目名搜索" style="flex:1;min-width:140px">
+            <button class="mini" id="btnHistRefresh" data-i18n="histRefresh">刷新</button>
+          </div>
           <table>
-            <thead><tr><th>文件</th><th>大小</th><th>生成时间</th><th>SHA256</th></tr></thead>
-            <tbody id="outBody"><tr><td colspan="4" class="hint">暂无产物</td></tr></tbody>
+            <thead><tr><th data-i18n="histColBundle">产物</th><th data-i18n="histColArch">架构</th><th data-i18n="histColStatus">状态</th><th data-i18n="histColSize">体积</th><th data-i18n="histColDur">耗时</th><th data-i18n="histColTime">生成时间</th><th>SHA256</th><th></th></tr></thead>
+            <tbody id="outBody"><tr><td colspan="8" class="hint">暂无产物</td></tr></tbody>
+          </table>
+        </div>
+      </aside>
+    </div>
+
+    <div class="dw-wrap hidden" id="dw-tpl">
+      <div class="dw-mask" data-dwclose></div>
+      <aside class="dw">
+        <div class="dw-head"><b data-i18n="tplTitle">配置模板</b><span class="hint" data-i18n="tplHint">整套配置入库保存, 换机或复用交付方案时一键载入(含服务密码, 与导出配置同口径)</span>
+          <button class="dw-x" data-dwclose title="关闭 (Esc)">×</button></div>
+        <div class="dw-body">
+          <div class="fbar">
+            <input type="text" id="tplName" data-i18n-ph="tplNamePh" placeholder="模板名称, 如: 门户生产环境" style="flex:1;min-width:160px">
+            <input type="text" id="tplRemark" data-i18n-ph="tplRemarkPh" placeholder="备注(可选)" style="flex:1;min-width:160px">
+            <button class="mini" id="btnTplSave" data-i18n="tplSave">保存当前配置</button>
+          </div>
+          <table>
+            <thead><tr><th style="width:22%" data-i18n="tplColName">名称</th><th style="width:32%" data-i18n="tplColRemark">备注</th><th data-i18n="tplColTime">更新时间</th><th style="width:180px" data-i18n="tplColOps">操作</th></tr></thead>
+            <tbody id="tplBody"><tr><td colspan="4" class="hint">暂无模板</td></tr></tbody>
+          </table>
+        </div>
+      </aside>
+    </div>
+
+    <div class="dw-wrap hidden" id="dw-detail">
+      <div class="dw-mask" data-dwclose></div>
+      <aside class="dw">
+        <div class="dw-head"><b data-i18n="detTitle">打包详情</b><span class="hint mono" id="detMeta"></span>
+          <button class="dw-x" data-dwclose title="关闭 (Esc)">×</button></div>
+        <div class="dw-body">
+          <b data-i18n="detCfgTitle">配置快照(密码已脱敏)</b>
+          <pre id="detCfg" class="mono det-pre"></pre>
+          <b style="display:block;margin-top:12px" data-i18n="detMatTitle">物料清单</b>
+          <table>
+            <thead><tr><th style="width:14%" data-i18n="detColSvc">归属</th><th style="width:26%" data-i18n="detColRef">版本/镜像</th><th data-i18n="detColFile">物料文件</th><th style="width:90px" data-i18n="detColSize">体积</th></tr></thead>
+            <tbody id="detBody"><tr><td colspan="4" class="hint">无物料快照</td></tr></tbody>
           </table>
         </div>
       </aside>
@@ -160,6 +208,11 @@
         <div class="body" id="proxyBox" aria-live="polite"></div>
       </div>
 
+      <div class="card" id="sec-nginx-conf" style="display:none">
+        <h2><span class="num">3</span>NGINX 子配置 <span class="hint">新增自定义配置文件, 直接粘贴 nginx 配置片段, 随包部署自动生效</span></h2>
+        <div class="body" id="nginxConfBox" aria-live="polite"></div>
+      </div>
+
       </div>
 
       <div class="wstep" data-step="4" tabindex="-1">
@@ -235,6 +288,7 @@
     <div class="mrow" id="mStat"></div>
     <div class="mbtns">
       <button class="btn red" id="mCancel">取消打包</button>
+      <button class="btn ghost hidden" id="mOpen" data-i18n="btnOpenDist">打开本地目录</button>
       <button class="btn hidden" id="mClose">完成</button>
     </div>
   </div>

@@ -5,12 +5,20 @@ dist/
 # Python 运行产物
 __pycache__/
 *.py[cod]
+.pytest_cache/
 
 # 本地运行日志与临时文件
 *.log
 tmp_*/
 tmp_*
 *.tmp
+
+# 本地截图产物(update_readme_shots / shot_server_pool 等脚本输出)
+tests/shots/
+
+# 打包端本地数据库(打包记录/日志/配置模板, 运行时数据不入库仓库)
+/mw_packer.db
+/mw_packer.db-*
 
 # 本地下载的镜像工具(crane 等)
 tools/bin/

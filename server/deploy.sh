@@ -197,10 +197,11 @@ write_report_json() { # $1=本机IP
     printf '  "bundle": "%s",\n' "$(json_escape "${BUNDLE_NAME:-}")"
     printf '  "config_sha256": "%s",\n' "$(json_escape "${CONTRACT_CONFIG_SHA256:-}")"
     printf '  "contract_schema_version": %s,\n' "${CONTRACT_SCHEMA_VERSION:-0}"
-    printf '  "services": %s,\n' "$(json_array "${svc_arr[@]}")"
+    printf '  "services": %s,\n' "$(json_array ${svc_arr[@]+"${svc_arr[@]}"})"
     printf '  "health_ok": %s,\n' "$([ "${HEALTH_BAD:-0}" -eq 0 ] && echo true || echo false)"
-    printf '  "health": %s,\n' "$(json_array "${health[@]}")"
-    printf '  "changes": %s,\n' "$(json_array "${CONTRACT_DIFF_LINES[@]}")"
+    printf '  "health": %s,\n' "$(json_array ${health[@]+"${health[@]}"})"
+    # CONTRACT_DIFF_LINES 可能是空数组: bash 4.2(CentOS7) 在 set -u 下直接展开空数组会报 unbound variable
+    printf '  "changes": %s,\n' "$(json_array ${CONTRACT_DIFF_LINES[@]+"${CONTRACT_DIFF_LINES[@]}"})"
     printf '  "report_text": "部署报告.txt"\n'
     printf '}\n'
   } > "$f"
@@ -599,6 +600,32 @@ cp_new() {
   cp -f "$1" "$2"
 }
 
+#------------------------------- MySQL 客户端便捷命令 -------------------------------
+# 勾选了 mysql_client 服务时, 在 /usr/local/bin 安装 mysql / mysqldump 包装命令,
+# 直接敲 mysql -h<数据库IP> ... 即用容器内客户端工具。交互时走 -it, 管道导 SQL 自动降级 -i。
+# 带 mw-mysql-client 标记的旧包装可覆盖更新; 系统已有同名命令(非本工具装的)则保留并告警。
+install_mysql_client_shims() {
+  local dest bin
+  for bin in mysql mysqldump; do
+    dest="/usr/local/bin/$bin"
+    if [ -f "$dest" ] && ! grep -q "mw-mysql-client" "$dest" 2>/dev/null; then
+      warn "已存在同名命令 $dest(非本工具安装), 不做包装; 可直接使用: docker exec -it mysql_client $bin ..."
+      continue
+    fi
+    cat > "$dest" <<EOF
+#!/bin/sh
+# mw-mysql-client: 由 deploy.sh 安装的 MySQL 客户端包装(容器 mysql_client)
+if [ -t 0 ]; then
+  exec docker exec -it mysql_client $bin "\$@"
+else
+  exec docker exec -i mysql_client $bin "\$@"
+fi
+EOF
+    chmod 755 "$dest"
+  done
+  log "MySQL 客户端命令已就绪: mysql / mysqldump (连接示例: mysql -h<数据库IP> -P3306 -uroot -p)"
+}
+
 #------------------------------- 5. 准备部署目录 -------------------------------
 prepare_deploy_dir() {
   hr; log "【5/9】准备部署目录: $DEPLOY_DIR"
@@ -700,6 +727,11 @@ prepare_deploy_dir() {
     log "已安装一键卸载脚本: $DEPLOY_DIR/uninstall.sh (默认保留数据, --purge-data 删除)"
   fi
 
+  # MySQL 客户端服务: 安装 mysql/mysqldump 包装命令
+  if grep -q '^  mysql_client:' "$BASE_DIR/docker-compose.yml" 2>/dev/null; then
+    install_mysql_client_shims
+  fi
+
   # 本地 MySQL 首启自动导表的 init 目录
   if [ -n "$LOCAL_MYSQL_SVC" ] && [ -d "$BASE_DIR/sql" ]; then
     mkdir -p "$DEPLOY_DIR/$LOCAL_MYSQL_SVC/init"
@@ -736,7 +768,7 @@ install_backup() {
     done
     crontab "$tmp"; rm -f "$tmp"
     log "定时备份已安装(见上方各引擎计划, 保留份数见 manifest.sh)"
-    log "备份目录: $BACKUP_DIR, 手工备份: $DEPLOY_DIR/backup.sh [mysql|pg|mongo|all]"
+    log "备份目录: $BACKUP_DIR, 手工备份: $DEPLOY_DIR/backup.sh [mysql|mysql_ext|pg|mongo|all]"
   else
     # 未启用则清理可能存在的旧任务
     if crontab -l 2>/dev/null | grep -q "# mw-backup"; then
@@ -769,6 +801,29 @@ remote_query() { # <sql> ; 需先设置 R_HOST R_PORT R_USER R_PASS ; 失败返�
 remote_import() { # <sqlfile>
   docker run --rm -i --network host -e MYSQL_PWD="$R_PASS" "$MYSQL_CLIENT_IMG" \
     mysql -h"$R_HOST" -P"$R_PORT" -u"$R_USER" --default-character-set=utf8mb4 -f < "$1"
+}
+
+# XXL-Job 版本升级 SQL(所选版本声明 sql_upgrades 时 XXL_UPGRADES 非空): 新建库/已有库都幂等执行,
+# "表/列/索引已存在"类报错由 mysql -f 容忍并继续, 真正的失败会体现在部署日志(可人工核对)。
+apply_xxl_upgrades_remote() { # 需先设置 R_HOST/R_PORT/R_USER/R_PASS
+  local f
+  for f in "${XXL_UPGRADES[@]+"${XXL_UPGRADES[@]}"}"; do
+    [ -n "$f" ] || continue
+    [ -f "$BASE_DIR/$f" ] || { warn "升级 SQL 缺失, 跳过: $f"; continue; }
+    log "应用 XXL-Job 版本升级 SQL: $f (幂等执行, 已存在类报错可忽略)"
+    remote_import "$BASE_DIR/$f" && log "升级 SQL 已执行: $f" \
+      || warn "升级 SQL 执行报错, 请人工核对: $f"
+  done
+}
+apply_xxl_upgrades_local() { # <svc>
+  local svc="$1" f
+  for f in "${XXL_UPGRADES[@]+"${XXL_UPGRADES[@]}"}"; do
+    [ -n "$f" ] || continue
+    [ -f "$BASE_DIR/$f" ] || { warn "升级 SQL 缺失, 跳过: $f"; continue; }
+    log "应用 XXL-Job 版本升级 SQL: $f (幂等执行, 已存在类报错可忽略)"
+    local_import "$svc" "$BASE_DIR/$f" && log "升级 SQL 已执行: $f" \
+      || warn "升级 SQL 执行报错, 请人工核对: $f"
+  done
 }
 
 wait_mysql_healthy() { # 等本地 mysql 健康检查通过
@@ -833,11 +888,12 @@ import_sql_external() { # 外部库: 在 compose up 之前导表
     remote_query "SELECT 1;" >/dev/null || die "无法连接外部数据库 $R_HOST:$R_PORT, 请检查地址/账号/防火墙"
     cnt=$(remote_query "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$schema';") || cnt=0
     if [ "${cnt:-0}" -gt 0 ]; then
-      log "XXL-Job 库($schema)已有表, 跳过导入"
+      log "XXL-Job 库($schema)已有表, 跳过建表导入"
     else
       remote_import "$sql" && log "XXL-Job SQL 已导入外部库 $R_HOST:$R_PORT/$schema" \
         || warn "XXL-Job SQL 导入报错, 请人工核对后重跑"
     fi
+    apply_xxl_upgrades_remote
   fi
 }
 
@@ -866,11 +922,12 @@ import_sql_local() { # 本地库: 在 compose up 且 MySQL 健康之后兜底导
       sql="$BASE_DIR/$XXL_SQL"; schema="$XXL_SCHEMA"
       cnt=$(remote_query "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$schema';" 2>/dev/null || echo 0)
       if [ "${cnt:-0}" -gt 0 ]; then
-        log "XXL-Job 库($schema)已有表, 跳过导入"
+        log "XXL-Job 库($schema)已有表, 跳过建表导入"
       else
         remote_import "$sql" && log "XXL-Job SQL 已导入多机主库 $R_HOST:$R_PORT/$schema" \
           || warn "XXL-Job SQL 导入报错, 请人工核对"
       fi
+      apply_xxl_upgrades_remote
     fi
     return 0
   fi
@@ -892,11 +949,12 @@ import_sql_local() { # 本地库: 在 compose up 且 MySQL 健康之后兜底导
     wait_mysql_ready "$svc"
     cnt=$(local_table_count "$svc" "$schema")
     if [ "${cnt:-0}" -gt 0 ]; then
-      log "XXL-Job 库($schema)已有表, 跳过导入"
+      log "XXL-Job 库($schema)已有表, 跳过建表导入"
     else
       local_import "$svc" "$sql" && log "XXL-Job SQL 已导入本地库 $svc/$schema" \
         || warn "XXL-Job SQL 导入报错, 请人工核对"
     fi
+    apply_xxl_upgrades_local "$svc"
   fi
 }
 
@@ -1314,7 +1372,7 @@ write_report() { # $1=本机IP
       rpt "    - $_e: crontab '$_c'"
     done
     rpt "  $(T '备份目录' 'backup dir'): $BACKUP_DIR ($(T '按库分文件 gzip, 各引擎保留份数见 backup.conf' 'one gzip per database, per-engine retention in backup.conf'))"
-    [ -f "$DEPLOY_DIR/backup.sh" ]  && rpt "  $(T '手工备份' 'manual backup'): $DEPLOY_DIR/backup.sh [mysql|pg|mongo|all]"
+    [ -f "$DEPLOY_DIR/backup.sh" ]  && rpt "  $(T '手工备份' 'manual backup'): $DEPLOY_DIR/backup.sh [mysql|mysql_ext|pg|mongo|all]"
     [ -f "$DEPLOY_DIR/restore.sh" ] && rpt "  $(T '备份恢复' 'restore'): $DEPLOY_DIR/restore.sh list ($(T '恢复指定库' 'restore one DB'): ./restore.sh <svc> <db>)"
   else
     rpt "  $(T '未启用 (如需, 在本地打包器配置后重新打包部署)' 'not enabled (configure in the local packer and re-pack to enable)')"

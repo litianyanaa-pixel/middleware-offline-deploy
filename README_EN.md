@@ -27,6 +27,7 @@ Local (Windows / macOS / Linux)                Server (offline intranet)
 - **Java runtime**: Eclipse Temurin JDK 8/17/21, dual architecture (amd64/arm64), shipped as a base middleware — pick per-server deploy targets from the pool, multiple versions coexist with the default one written into `JAVA_HOME`, sha256-verified then extracted to `/data/java` (customizable); `python prepare_java.py --download` pre-fetches materials (packing auto-fetches anything missing). Verified in an isolated environment: single-version install, multi-version coexistence and idempotent re-runs all pass
 - **Bilingual UI**: the packer switches 中/EN from the top bar (choice remembered in the browser); the material catalog, deploy summary and validation messages are bilingual end to end; the server-side deployment report follows the language chosen at packing time
 - **Pack only what you need**: only the selected middleware and architectures are bundled — a typical project (nginx+mysql8+redis+xxljob) is ~0.7GB, not the whole warehouse
+- **Pack history in a local database**: pack records, process logs and config templates persist in a single-file SQLite DB (`mw_packer.db`, stdlib only, moves with the directory) — even failed packs keep their config on record; the history drawer's **Detail** view replays the **masked config snapshot and the material list** of that pack (secrets always `******`, no plaintext in the DB); whole configs save as named templates and reload on any machine with one click
 - **Idempotent & re-runnable**: re-running deploy.sh is safe — skips installed Docker, skips imported tables, allows its own port bindings, auto-backs up old configs
 - **Runs anywhere**: disk/port pre-checks use only `df/du` and the kernel's `/proc/net/tcp(6)`; HTTP health probes fall back through `curl → wget → bash /dev/tcp` — works even on stripped-down offline systems without any network tools
 - **Real health checks**: container health checks + host-side HTTP probes, every result (✓/✗) goes into the deployment summary and report
@@ -55,6 +56,8 @@ Local (Windows / macOS / Linux)                Server (offline intranet)
 
 ![Reverse proxy wizard](docs/images/en/ui-proxy.png)
 
+**NGINX extra configs** (appears when NGINX is selected): add multiple custom config files and paste nginx snippets directly (server / upstream / location etc., http context); each lands in `nginx/conf/<name>.conf` at pack time, mounted as `/etc/nginx/conf.d/<name>.conf` in the container and included at startup. Hand-edited files on the server are preserved on redeploy (kept as-is with a `.packer-new` copy alongside).
+
 **Accounts & passwords**: every password supports random generation with strength hints; stored at permission 600 in `.env` after deployment.
 
 ![Accounts and passwords](docs/images/en/ui-secrets.png)
@@ -80,7 +83,8 @@ python packer.py            # opens http://127.0.0.1:8765 (stdlib only, no depen
 Page flow: project name/architecture → select middleware → adjust ports (incl. custom mappings) → reverse proxy wizard (when NGINX selected) → set passwords (random generation available) → choose DB for Nacos/XXL-Job → configure backup policy → preview → pack.
 
 - Output: `dist/<project>-<arch>-<date>-<hhmm>-offline.tar.gz` with a matching `.sha256` file
-- Config auto-saves in browser localStorage and restores on next visit; export/import JSON config from the top-right for team reuse
+- Config auto-saves in browser localStorage and restores on next visit; export/import JSON config from the top-right for team reuse; whole configs can also be **saved as named local templates** (stored in the packer's database, see below) and reloaded with one click
+- Pack records / process logs / material snapshots persist in `mw_packer.db` (single-file SQLite, auto-created on first use, migrates with the directory): the history drawer filters by status/architecture/name, and **Detail** replays the masked config and material list of that pack; the newest 200 records are kept automatically. Schema design: [docs/数据库设计说明书.md](docs/数据库设计说明书.md) (Chinese)
 - If Docker is installed locally, `docker compose config` validates the generated compose file automatically
 
 CLI mode (CI / unattended):
@@ -192,14 +196,16 @@ The backup policy is configured at packing time (day of week / hour / retention 
 ```bash
 cd /data/middleware
 ./backup.sh                 # manual full backup (per-database gzip, system DBs excluded)
+./backup.sh mysql_ext       # back up only the external MySQL DB (select the MySQL Client card + enable external-DB backup)
 ./restore.sh list           # list all backups (size/time)
 ./restore.sh mysql8 app_db  # restore the latest backup of that database
 ./restore.sh mysql8 app_db app_20260901_030000.sql.gz   # restore a specific file
+./restore.sh mysql_ext app_db   # restore an external-DB backup (run through the mysql_client container against the original instance)
 ```
 
 - Before restoring, the target database's current content gets a safety backup (`pre_restore_*.sql.gz`)
 - Skip the interactive confirmation with `--yes`; backup.sh and restore.sh share a file lock so they never collide
-- Currently backup/restore covers MySQL only; the PostgreSQL plugin isn't covered yet — extend along the `pg_dumpall` approach if needed
+- Engine matrix: local MySQL / external MySQL (appears when the MySQL Client card is selected; connection info stored in backup.conf) / PostgreSQL / MongoDB — each engine has its own toggle / weekday / hour / retention settings
 
 ## 4. Maintenance (Upgrade / Add Middleware)
 
@@ -207,6 +213,42 @@ cd /data/middleware
 1. Put the new image in `warehouse/images/<middleware>/<version>/<arch>.tar`
 2. Update the entry in `versions.json` (version, paths, default ports)
 3. Pack again
+
+### Middleware multi-version selection (generic mechanism)
+
+A service entry in `versions.json` can optionally declare a `versions` dict — the version label on
+the pack-page card becomes a **dropdown**, and the selection drives images and materials. Currently
+multi-version: NGINX (1.31.5/1.31.8/1.31.10), Redis (8.8.2/8.10.3), XXL-Job (3.3.0/3.4.0/3.5.0),
+Nacos (v3.2.4/v3.3.0), RabbitMQ (4.3.5/4.4.0-management):
+
+```json
+"nginx": {
+  "tag": "1.31.5",
+  "images": { "amd64": "warehouse/images/nginx/1.31.5/amd64.tar", "...": "..." },
+  "versions": {
+    "1.31.5": { "images": { "amd64": "warehouse/images/nginx/1.31.5/amd64.tar", "...": "..." } },
+    "1.31.8": { "images": { "amd64": "warehouse/images/nginx/1.31.8/amd64.tar", "...": "..." } },
+    "1.31.10": { "images": { "amd64": "warehouse/images/nginx/1.31.10/amd64.tar", "...": "..." } }
+  }
+}
+```
+
+- `tag`/`images` stay the default version; services without `versions` behave as before
+- The selected version's image tars must be in the warehouse (missing materials are listed at pack
+  time; with local Docker they are auto-pulled and saved; without Docker use `tools/fetch_images.py`
+  to pull remotely from any Docker-enabled server)
+- The choice is written to `service_versions` and folded into the bundle contract fingerprint:
+  switching versions and redeploying triggers change detection
+- compose / multi-host nodes / images.txt / material checks / Nacos schema SQL (extracted and cached
+  from the selected version's image tar) all follow the selection
+
+#### XXL-Job cross-version upgrade (3.3.0 → 3.4.0 → 3.5.0)
+When 3.4.0/3.5.0 is selected, the bundle carries upgrade scripts (`sql/xxl-job-upgrade-*.sql`); deploy.sh
+runs them idempotently when the target DB **already has tables** (`mysql -f`, "already exists" errors are
+harmless); freshly imported schemas run them once too, to add the extra indexes. Since 3.5.0 the executor
+registration token is persisted (`xxl_job_group.access_token`) — the packer rewrites the SQL seed value
+and the upgrade-script placeholder to the registered XXL-Job access token, so executor registration is
+not rejected.
 
 ### Adding middleware (plugin interface)
 1. Save the image per architecture to `warehouse/images/<middleware>/<version>/<arch>.tar`
@@ -220,6 +262,7 @@ after restarting the packer the warehouse table turns green and they become sele
 | Plugin | Version | Default ports | Notes |
 |---|---|---|---|
 | PostgreSQL | 15.19 | 15432 | compose includes a `pg_isready` health check |
+| MySQL Client | 8.0.46 | - | mysql/mysqldump CLI client only, no database server; reuses the MySQL 8.0 image tar, reaches 5.7/8.0 servers (see "Install only the MySQL client") |
 | RabbitMQ | 4.3.5-management | 5672 / 15672 | AMQP + management console, credentials in `.env` |
 | MongoDB | 8.0.30 | 27017 | stable 8.0.x; root account only takes effect on first data-dir initialization |
 | Prometheus | v3.14.0 | 9090 | default scrape config baked into the image, 15-day retention |
@@ -229,8 +272,34 @@ after restarting the packer the warehouse table turns green and they become sele
 | Node Exporter | v1.12.1 | 9100 | host metrics (CPU/memory/disk/network) |
 | Loki | 3.7.7 | 3100 | log aggregation (single-node file storage), works with Promtail |
 | Promtail | 3.6.11 | - | scrapes `/var/lib/docker/containers` and pushes to Loki |
-| Kafka | 4.3.1 | 9092 / 9094 | KRaft single node; `kafka:9092` in-container, `localhost:9094` from the host |
+| Kafka | 4.3.1 | 9092 / 9094 | KRaft single node; `kafka:9092` in-container, `localhost:9094` from the host; one click switches to a 3-node cluster (bitnami/kafka 3.7.0, SASL) |
 | Kafka UI | v0.7.2 | 18090 | Kafka visual console, auto-connects to `kafka:9092` |
+
+### Install only the MySQL client (connect to a remote database)
+
+When you only need the `mysql` / `mysqldump` CLIs to reach a (remote) database — without running a
+full database instance on the server — select the **MySQL Client** card in the database category
+(no need to select MySQL 8.0 / 5.7):
+
+- No port mapping, no data directory, no MySQL root password required; deploys one host-network
+  always-on light container (`sleep infinity`, minimal idle memory), reusing the same offline tar
+  as the MySQL 8.0 server image (an 8.0 client reaches 5.7 / 8.0 servers)
+- `deploy.sh` installs `mysql` / `mysqldump` wrapper commands into `/usr/local/bin` (never overwriting
+  existing same-name system commands; `uninstall.sh` only removes the wrappers this tool installed),
+  so after deployment you can run directly:
+
+  ```bash
+  mysql -h<db-ip> -P3306 -uroot -p
+  mysqldump -h<db-ip> ... > dump.sql    # piping import/export works the same
+  # without the wrappers: docker exec -it mysql_client mysql ...
+  ```
+
+- Combined with **external databases** for Nacos/XXL-Job, the deploy script reuses this client image
+  for schema import (`MYSQL_CLIENT_IMG` is ready-made)
+- With the client selected, an **external MySQL** engine appears in the backup area: fill in the
+  external instance address/port/credentials and it backs up all business databases on schedule
+  (per-database files, independent retention, executed remotely through the mysql_client container,
+  password stored at permission 600 in backup.conf); restore with `./restore.sh mysql_ext <db>`
 
 ### Cluster Modes (MySQL primary-replica / Redis Sentinel)
 
@@ -362,6 +431,7 @@ Port/password changes should go through "edit locally → repack → redeploy", 
 │   ├── catalog.py             #   merged catalog from versions.json + plugins/
 │   ├── paths.py / util.py / progress.py    #   path conventions / shared utils / progress callback
 │   ├── nacos_sql.py / nginx_conf.py        #   Nacos SQL derivation / nginx config generation
+│   ├── store.py               #   local SQLite storage (pack records / process logs / material snapshots / config templates)
 │   └── web.py / cli.py        #   local web UI / CLI entry
 ├── packer.html                # web UI (single-file deliverable, built from webui/)
 ├── webui/                     # ★ UI sources: template.html (structure) / style.css / app.js
@@ -479,5 +549,6 @@ just install Python, Docker Desktop and Go from official installers.
 | [docs/真机重建-进行时.md](docs/真机重建-进行时.md) | Real-machine verification timeline (Chinese) |
 | [docs/e2e-docker-全流程测试报告.md](docs/e2e-docker-全流程测试报告.md) | Containerized multi-host E2E report (Chinese) |
 | [docs/kk-功能对照.md](docs/kk-功能对照.md) | Capability comparison with Ansible (Chinese) |
+| [docs/数据库设计说明书.md](docs/数据库设计说明书.md) | Packer-side SQLite database design spec (relations / per-table structure / privacy boundary & failure semantics, Chinese) |
 | [CHANGELOG.md](CHANGELOG.md) | Release notes |
 | [Releases](https://github.com/litianyanaa-pixel/middleware-offline-deploy/releases) | Releases & notes; provides **pre-built kk binaries** (amd64/arm64) |

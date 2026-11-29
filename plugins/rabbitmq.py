@@ -5,7 +5,10 @@ RabbitMQ 中间件插件 (management 版, 含控制台)
 镜像 tar 放置位置:
   warehouse/images/rabbitmq/4.3.5-management/amd64.tar
   warehouse/images/rabbitmq/4.3.5-management/arm64.tar
+  warehouse/images/rabbitmq/4.4.0-management/{amd64,arm64}.tar   # 多版本(卡片可选)
 """
+from packerlib.util import svc_image, env_quote
+
 SERVICE_KEY = "rabbitmq"
 
 META = {
@@ -19,6 +22,20 @@ META = {
     "images": {
         "amd64": "warehouse/images/rabbitmq/4.3.5-management/amd64.tar",
         "arm64": "warehouse/images/rabbitmq/4.3.5-management/arm64.tar",
+    },
+    "versions": {
+        "4.3.5-management": {
+            "images": {
+                "amd64": "warehouse/images/rabbitmq/4.3.5-management/amd64.tar",
+                "arm64": "warehouse/images/rabbitmq/4.3.5-management/arm64.tar",
+            }
+        },
+        "4.4.0-management": {
+            "images": {
+                "amd64": "warehouse/images/rabbitmq/4.4.0-management/amd64.tar",
+                "arm64": "warehouse/images/rabbitmq/4.4.0-management/arm64.tar",
+            }
+        },
     },
     "ports": [
         {"key": "amqp", "label": "AMQP 端口|AMQP port",       "default": 5672,  "container": 5672},
@@ -56,7 +73,7 @@ def compose_block(cfg, ports, ctx):
     networks:
       - app-network""" % {
         "svc": SERVICE_KEY,
-        "image": "%s:%s" % (META["image"], META["tag"]),
+        "image": svc_image(cfg, SERVICE_KEY, META),
         "amqp": ports["amqp"],
         "mgmt": ports["mgmt"],
         "extra_ports": ctx["extra_ports_lines"](SERVICE_KEY),
@@ -64,12 +81,9 @@ def compose_block(cfg, ports, ctx):
 
 
 def env_lines(cfg, ports, ctx):
-    def q(v):
-        v = str(v)
-        return '"%s"' % v if ("#" in v or " " in v) else v
     return [
-        "RABBITMQ_USER=%s" % q(ctx["secrets"].get("RABBITMQ_USER", "")),
-        "RABBITMQ_PASSWORD=%s" % q(ctx["secrets"].get("RABBITMQ_PASSWORD", "")),
+        "RABBITMQ_USER=%s" % env_quote(ctx["secrets"].get("RABBITMQ_USER", "")),
+        "RABBITMQ_PASSWORD=%s" % env_quote(ctx["secrets"].get("RABBITMQ_PASSWORD", "")),
     ]
 
 

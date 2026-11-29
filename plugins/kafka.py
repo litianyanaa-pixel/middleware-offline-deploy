@@ -9,6 +9,8 @@ Apache Kafka 插件
   单节点  warehouse/images/kafka/4.3.1/amd64.tar / arm64.tar
   集群    warehouse/images/kafka/3.7.0/amd64.tar / arm64.tar   (bitnami)
 """
+from packerlib.util import svc_image, KRAFT_CLUSTER_ID
+
 SERVICE_KEY = "kafka"
 
 # 集群形态元数据(packer.py 读取: 物料检查/镜像打包按形态切换)
@@ -99,7 +101,7 @@ _CLUSTER_TMPL = """
     environment:
       TZ: ${TZ}
       KAFKA_ENABLE_KRAFT: "yes"
-      KAFKA_KRAFT_CLUSTER_ID: iZWRiSqjZAlYwlKEqHFQWI
+      KAFKA_KRAFT_CLUSTER_ID: %(cluster_id)s
       KAFKA_CFG_PROCESS_ROLES: broker,controller
       KAFKA_CFG_NODE_ID: %(n)d
       KAFKA_CFG_CONTROLLER_LISTENER_NAMES: CONTROLLER
@@ -131,7 +133,7 @@ _CLUSTER_TMPL = """
     networks:
       - app-network"""
 
-_CLUSTER_ID = "iZWRiSqjZAlYwlKEqHFQWI"
+_CLUSTER_ID = KRAFT_CLUSTER_ID   # 单一来源: packerlib.util(与多机 broker 同集群)
 
 
 def _is_cluster(cfg):
@@ -163,11 +165,11 @@ def compose_block(cfg, ports, ctx):
     if _is_cluster(cfg):
         return "".join(
             _CLUSTER_TMPL % {"n": n, "image": "%s:%s" % (CLUSTER["image"], CLUSTER["tag"]),
-                             "hport": ports["kafka_c%d" % n]}
+                             "cluster_id": _CLUSTER_ID, "hport": ports["kafka_c%d" % n]}
             for n in (1, 2, 3))
     return _COMPOSE % {
         "svc": SERVICE_KEY,
-        "image": "%s:%s" % (META["image"], META["tag"]),
+        "image": svc_image(cfg, SERVICE_KEY, META),
         "port": ports["kafka"],
         "hport": ports["kafka_host"],
     }

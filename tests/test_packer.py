@@ -663,10 +663,45 @@ def _norm_lf(p):
 
 
 def test_docs_static_site_packer_html_sync():
-    """docs/ 静态演示站(GitHub Pages)的 packer.html 必须与根目录保持同步"""
+    """docs/ 静态演示站(GitHub Pages)的 packer.html 必须与根目录保持同步;
+    logos.js 是 packer.html 的外链脚本(file:// 双击直开无法走 /logos.js 路由),
+    根目录与 docs/ 都必须有且与 packer_logos.js 一致, 缺失则静态模式下全部卡片退化成字母头像"""
     root = Path(__file__).resolve().parent.parent
     assert _norm_lf(root / "docs" / "packer.html") == _norm_lf(root / "packer.html")
     assert _norm_lf(root / "docs" / "logos.js") == _norm_lf(root / "packer_logos.js")
+    assert (root / "logos.js").is_file(), "根目录缺少 logos.js(file:// 双击直开时 LOGO 全丢), 请运行: python build_webui.py"
+    assert _norm_lf(root / "logos.js") == _norm_lf(root / "packer_logos.js")
+
+
+def test_logos_source_is_real_not_placeholder():
+    """回归: packer_logos.js 是品牌 logo 的唯一源, 曾被误删后经"空占位覆盖发布文件 →
+    从发布文件反向恢复源"固化为 16 字节 const LOGOS={}, 全部卡片退化成字母头像。
+    同步测试只保证三份文件一致, 拦不住"一致地空"; 这里直接校验源的真实性"""
+    root = Path(__file__).resolve().parent.parent
+    src = root / "packer_logos.js"
+    assert src.is_file() and src.stat().st_size > 1024, \
+        ("packer_logos.js 缺失或为空占位 — logo 源丢失; 从演示站拉回后重新构建: "
+         "https://raw.githubusercontent.com/litianyanaa-pixel/middleware-offline-deploy/main/docs/logos.js")
+    import re
+    keys = set(re.findall(r'"([a-z0-9_]+)":\s*"data:image', src.read_text(encoding="utf-8")))
+    for k in ("nginx", "mysql", "redis", "nacos", "kafka", "rabbitmq", "postgres",
+              "mongodb", "minio", "prometheus", "grafana", "elasticsearch"):
+        assert k in keys, "logo 源缺少 %s 条目, 现有: %s" % (k, sorted(keys))
+
+
+def test_build_webui_refuses_empty_logo_source(tmp_path, monkeypatch):
+    """build_webui 对缺失/空占位的 logo 源必须拒绝构建, 不得静默用 const LOGOS={}
+    覆盖发布文件(腐化扩散链: 误删源 → 构建回退占位 → 反向恢复把占位固化回源)"""
+    root = Path(__file__).resolve().parent.parent
+    sys.path.insert(0, str(root))
+    import build_webui
+    fake = tmp_path / "packer_logos.js"
+    fake.write_text("const LOGOS={};\n", encoding="utf-8")
+    monkeypatch.setattr(build_webui, "LOGOS_JS_SRC", fake)
+    with pytest.raises(SystemExit):
+        build_webui.build_logos_js()
+    fake.write_text("x" * 2048, encoding="utf-8")
+    assert build_webui.build_logos_js() == fake.read_bytes()
 
 
 def test_webui_sources_build_sync():
@@ -969,8 +1004,8 @@ def test_restore_default_backup_dir_is_current():
     sh = (ROOT / "templates" / "restore.sh").read_text(encoding="utf-8")
     assert 'BACKUP_DIR_CFG="/data/backup/db"' in sh
     assert "/data/backup/mysql" not in sh
-    # 三个引擎的"恢复前安全备份"提示都必须以文件真实存在为前提
-    assert sh.count('if [ -f "${PRE:-}" ]; then') == 3
+    # 四个引擎(mysql / mysql 外部库 / pg / mongo)的"恢复前安全备份"提示都必须以文件真实存在为前提
+    assert sh.count('if [ -f "${PRE:-}" ]; then') == 4
     assert '可用恢复前安全备份: $(basename "${PRE:-无}")' not in sh
     # example-config.json 是 --example 生成物(.gitignore 忽略), 真正要守住的是样例模板默认值
     cli_src = (ROOT / "packerlib" / "cli.py").read_text(encoding="utf-8")
@@ -1441,3 +1476,598 @@ def test_blank_custom_port_rows_are_ignored(catalog):
     assert "须填数字" in zh and "宿主机 → 容器" in zh
     assert "{" not in zh, "错误信息不应直接打印 dict 字面量: %s" % zh
     assert "must be numbers" in en
+
+
+# ---------------------------------------------------------------- MySQL 客户端(仅连接工具, 不部署服务端)
+
+def test_mysql_client_plugin_registered(catalog):
+    meta = catalog["services"]["mysql_client"]
+    assert meta["is_plugin"] is True
+    assert meta["ports"] == [] and meta["secrets"] == []
+    assert set(meta["supported_arch"]) == {"amd64", "arm64"}
+    # 复用 MySQL 8.0 服务端同一份镜像 tar, 不引入新物料
+    assert meta["images"]["amd64"] == catalog["services"]["mysql8"]["images"]["amd64"]
+    assert meta["images"]["arm64"] == catalog["services"]["mysql8"]["images"]["arm64"]
+
+
+def test_mysql_client_validates_alone(catalog):
+    """仅勾 MySQL 客户端(不选任何数据库服务端)也应通过校验"""
+    cfg, _ = packer.validate_config(make_cfg(None, services=("mysql_client",)), catalog)
+    assert cfg["ports"] == {}
+    assert "MYSQL_ROOT_PASSWORD" not in cfg["secrets"]   # 客户端不需要数据库密钥
+    compose = packer.gen_compose(cfg, catalog)
+    assert "container_name: mysql_client" in compose
+    assert "network_mode: host" in compose
+    assert "sleep" in compose                   # 常驻轻容器
+    assert "ports:" not in compose              # 无端口映射
+    assert "./mysql_client/" not in compose     # 无数据卷挂载
+
+
+def test_mysql_client_rejects_custom_ports(catalog):
+    """host 网络容器无法映射端口, 必须给出明确报错而不是静默忽略"""
+    with pytest.raises(packer.PackError) as ei:
+        packer.validate_config(
+            make_cfg(None, services=("mysql_client",),
+                     extra_ports={"mysql_client": [{"host": "13306", "container": "3306"}]}), catalog)
+    zh, en = str(ei.value).split("|", 1)
+    assert "host 网络" in zh and "端口映射" in zh
+    assert "host networking" in en
+
+
+def test_mysql_client_resolve_db_and_images(catalog):
+    # 仅客户端: 镜像随服务打包, MYSQL_CLIENT_IMG 有值供外部库导表复用
+    cfg, _ = packer.validate_config(make_cfg(None, services=("mysql_client",)), catalog)
+    needs, img = packer.resolve_db(cfg)
+    assert needs is False and img == "mysql:8.0.46"
+    items = packer.gen_images_txt(cfg, catalog)
+    assert items == [("mysql_client-amd64.tar", "warehouse/images/mysql/8.0.46/amd64.tar", "mysql:8.0.46")]
+
+    # mysql8 + 客户端: 同一份仓库 tar 只打包一次
+    cfg2, _ = packer.validate_config(make_cfg(None, services=("mysql8", "mysql_client")), catalog)
+    rels = [r for _, r, _ in packer.gen_images_txt(cfg2, catalog)]
+    assert len(rels) == len(set(rels)), "同一仓库 tar 重复打包: %s" % rels
+    assert rels == ["warehouse/images/mysql/8.0.46/amd64.tar"]
+
+    # mysql57 + 客户端: 5.7 服务端与 8.0 客户端两份镜像都在
+    cfg3, _ = packer.validate_config(make_cfg(None, services=("mysql57", "mysql_client")), catalog)
+    rels3 = [r for _, r, _ in packer.gen_images_txt(cfg3, catalog)]
+    assert rels3.count("warehouse/images/mysql/5.7.44/amd64.tar") == 1
+    assert rels3.count("warehouse/images/mysql/8.0.46/amd64.tar") == 1
+
+
+def test_mysql_client_with_external_db_no_double_tar(catalog):
+    """nacos 外部库 + 客户端服务: 兜底加镜像的逻辑不得与客户端服务重复"""
+    cfg, _ = packer.validate_config(make_cfg(
+        None, services=("nacos", "mysql_client"),
+        db={"nacos": {"mode": "external", "schema": "nacos", "host": "10.0.0.9",
+                      "port": 3306, "user": "root", "password": "Passw0rd123"}}), catalog)
+    needs, img = packer.resolve_db(cfg)
+    assert needs is True and img == "mysql:8.0.46"
+    rels = [r for _, r, _ in packer.gen_images_txt(cfg, catalog)]
+    assert rels.count("warehouse/images/mysql/8.0.46/amd64.tar") == 1
+
+
+def test_mysql_client_manifest_entries(catalog):
+    cfg, _ = packer.validate_config(make_cfg(None, services=("mysql_client",)), catalog)
+    mf = packer.gen_manifest_sh(cfg, catalog, packer.resolve_db(cfg)[1],
+                                packer.build_summary_lines(cfg, catalog))
+    assert "CONTAINER_NAMES=(mysql_client)" in mf
+    assert "'mysql_client'" in mf                       # HEALTH_WAIT 等健康等待
+    assert "MYSQL_CLIENT_IMG='mysql:8.0.46'" in mf
+    assert "mysql_client/data" not in mf and "mysql_client/log" not in mf   # 无持久化目录
+
+
+def test_mysql_client_summary_lines(catalog):
+    cfg, _ = packer.validate_config(make_cfg(None, services=("mysql_client",)), catalog)
+    lines = packer.build_summary_lines(cfg, catalog)
+    assert any("mysqldump" in l and "mysql" in l.lower() for l in lines)
+
+
+def test_mysql_client_not_in_backup_and_topo(catalog):
+    """客户端不是数据库服务端: 不参与备份/主从/多机等一切服务端逻辑"""
+    cfg, _ = packer.validate_config(make_cfg(None, services=("mysql_client", "redis"), topology={"redis": "single"}), catalog)
+    assert "mysql_client" not in packer.backupable_services(cfg)
+    conf = packer.gen_backup_conf(cfg)
+    assert "MYSQL_SERVICES=()" in conf
+    compose = packer.gen_compose(cfg, catalog)
+    mc = compose.split("mysql_client:", 1)[1].split("\n\n", 1)[0]   # mysql_client 服务块
+    assert "depends_on" not in mc and "network_mode: host" in mc
+
+
+# ---------------------------------------------------------------- 外部 MySQL 备份引擎(mysql_ext)
+
+def _ext_cfg(**kw):
+    engines = {"mysql_ext": dict({"enabled": True, "days": [1, 3], "hour": 2, "keep": 9,
+                                 "host": "10.0.0.9", "port": 3306, "user": "root",
+                                 "password": "Passw0rd123"}, **kw)}
+    return make_cfg(None, services=("mysql_client",),
+                    backup={"dir": "/data/backup/db", "engines": engines})
+
+
+def test_mysql_ext_backup_engine_full_flow(catalog):
+    """勾 mysql_client + 启用外部库备份: 连接字段保留, backup.conf / BACKUP_CRONS 均含 mysql_ext"""
+    cfg, warns = packer.validate_config(_ext_cfg(), catalog)
+    assert not any("备份" in w for w in warns), warns
+    ext = cfg["backup"]["engines"]["mysql_ext"]
+    assert ext["enabled"] is True
+    assert (ext["host"], ext["port"], ext["user"], ext["password"], ext["keep"]) == \
+        ("10.0.0.9", 3306, "root", "Passw0rd123", 9)
+    conf = packer.gen_backup_conf(cfg)
+    for line in ("MYSQL_EXT_ENABLED=1", "MYSQL_EXT_HOST='10.0.0.9'", "MYSQL_EXT_PORT=3306",
+                 "MYSQL_EXT_USER='root'", "MYSQL_EXT_PASSWORD='Passw0rd123'", "MYSQL_EXT_KEEP=9"):
+        assert line in conf, line
+    assert "MYSQL_SERVICES=()" in conf   # 本地引擎的容器数组不被 mysql_client 污染
+    crons = dict(packer.backup_crons(cfg["backup"]))
+    assert crons.get("mysql_ext") == "0 2 * * 1,3"
+
+
+def test_mysql_ext_backup_requires_client(catalog):
+    """未勾 mysql_client 时启用外部库备份 -> 警告并关闭"""
+    cfg = make_cfg(None, services=("nginx",),
+                   backup={"dir": "/data/backup/db", "engines": {"mysql_ext": {
+                       "enabled": True, "days": [1], "hour": 3, "keep": 7,
+                       "host": "10.0.0.9", "port": 3306, "user": "root",
+                       "password": "Passw0rd123"}}})
+    cfg2, warns = packer.validate_config(cfg, catalog)
+    assert cfg2["backup"]["engines"]["mysql_ext"]["enabled"] is False
+    assert any("MySQL 外部库" in w for w in warns)
+
+
+def test_mysql_ext_backup_validates_connection(catalog):
+    with pytest.raises(packer.PackError, match="地址"):
+        packer.validate_config(_ext_cfg(host=""), catalog)
+    with pytest.raises(packer.PackError, match="端口"):
+        packer.validate_config(_ext_cfg(port=70000), catalog)
+    with pytest.raises(packer.PackError, match="账号"):
+        packer.validate_config(_ext_cfg(user="ro ot"), catalog)
+    with pytest.raises(packer.PackError, match="密码"):
+        packer.validate_config(_ext_cfg(password=""), catalog)
+    with pytest.raises(packer.PackError, match="密码"):
+        packer.validate_config(_ext_cfg(password="pa ss"), catalog)   # 空格非法
+
+
+def test_mysql_ext_restore_sh_branch_and_backup_sh_dispatch():
+    """backup.sh / restore.sh 的 mysql_ext 分支齐备且 bash 语法合法"""
+    bk = (ROOT / "templates" / "backup.sh").read_text(encoding="utf-8")
+    assert "do_mysql_ext" in bk
+    assert "mysql_ext) do_mysql_ext" in bk
+    assert 'MYSQL_EXT_HOST' in bk
+    assert 'docker exec -e MYSQL_PWD="$MYSQL_EXT_PASSWORD" mysql_client' in bk
+    rs = (ROOT / "templates" / "restore.sh").read_text(encoding="utf-8")
+    assert "restore_mysql_ext" in rs
+    assert "restore_mysql_ext \"$SVC\"" in rs
+    assert 'RUN_SVC="mysql_client"' in rs   # 运行检查对象换成承载客户端的容器
+    for name in ("backup.sh", "restore.sh"):
+        sh = (ROOT / "templates" / name).read_text(encoding="utf-8")
+        r = subprocess.run([BASH, "-n"], input=sh.encode("utf-8"), capture_output=True)
+        assert r.returncode == 0, r.stderr.decode(errors="replace")
+
+
+# ---------------------------------------------------------------- 服务多版本选择(通用机制)
+
+def test_svc_version_helpers(catalog):
+    """集中解析助手: 默认回落目录 tag, 选择生效于镜像行与仓库路径"""
+    from packerlib.util import svc_image, svc_images_rel, svc_version
+    meta = catalog["services"]["nginx"]
+    cfg_default = {"service_versions": {}}
+    cfg_8 = {"service_versions": {"nginx": "1.31.8"}}
+    assert svc_version(cfg_default, "nginx", meta) == "1.31.5"
+    assert svc_version(cfg_8, "nginx", meta) == "1.31.8"
+    assert svc_image(cfg_8, "nginx", meta) == "nginx:1.31.8"
+    assert svc_images_rel(cfg_8, "nginx", meta, "amd64") == "warehouse/images/nginx/1.31.8/amd64.tar"
+    assert svc_images_rel(cfg_8, "nginx", meta, "arm64") == "warehouse/images/nginx/1.31.8/arm64.tar"
+    redis = catalog["services"]["redis"]
+    assert svc_version(cfg_8, "redis", redis) == redis["tag"]   # 无 versions 表的服务不受影响
+
+
+def test_nginx_version_select_compose_and_images(catalog):
+    """选 nginx=1.31.8: compose 镜像行 / images.txt 路径与短名全部跟随所选版本; 默认仍 1.31.5"""
+    cfg, _ = packer.validate_config(make_cfg(None, services=("nginx",),
+                                             service_versions={"nginx": "1.31.8"}), catalog)
+    assert cfg["service_versions"] == {"nginx": "1.31.8"}
+    compose = packer.gen_compose(cfg, catalog)
+    assert "image: nginx:1.31.8" in compose and "image: nginx:1.31.5" not in compose
+    nginx = [i for i in packer.gen_images_txt(cfg, catalog) if i[0].startswith("nginx-")][0]
+    assert nginx[1] == "warehouse/images/nginx/1.31.8/amd64.tar"
+    assert nginx[2] == "nginx:1.31.8"
+
+    cfg5, _ = packer.validate_config(make_cfg(None, services=("nginx",)), catalog)
+    assert "image: nginx:1.31.5" in packer.gen_compose(cfg5, catalog)
+    assert [i for i in packer.gen_images_txt(cfg5, catalog) if i[0].startswith("nginx-")][0][1] \
+        == "warehouse/images/nginx/1.31.5/amd64.tar"
+
+
+def test_nginx_version_select_invalid_and_cleanup(catalog):
+    """非法版本报错(报可选列表); 未选服务/单版本服务的选择被丢弃"""
+    with pytest.raises(packer.PackError, match="1.31.8"):
+        packer.validate_config(make_cfg(None, services=("nginx",),
+                                        service_versions={"nginx": "9.9.9"}), catalog)
+    cfg, _ = packer.validate_config(make_cfg(None, services=("minio",),
+                                             service_versions={"nginx": "1.31.8", "minio": "9.9.9"}), catalog)
+    assert cfg["service_versions"] == {}   # nginx 未勾选 -> 丢弃; minio 无 versions 表 -> 丢弃
+
+
+def test_service_versions_in_contract_fingerprint(catalog):
+    """版本选择进契约指纹: 换版本必须触发重部署 diff"""
+    from packerlib.contract import canonical_config_sha
+    c1 = make_cfg(None, services=("nginx",))
+    c2 = make_cfg(None, services=("nginx",), service_versions={"nginx": "1.31.8"})
+    assert canonical_config_sha(c1) != canonical_config_sha(c2)
+
+
+# ---------------------------------------------------------------- NGINX 子配置(conf.d 粘贴片段)
+
+def test_nginx_extra_confs_validate_and_normalize(catalog):
+    """子配置校验: 名称规则/保留名/重名/空内容/超限/未勾选 NGINX; 名称去 .conf、CRLF 归一"""
+    from packerlib.util import PackError
+    snippet = "upstream demo {\r\n    server mysql8:13307;\r\n}\r\n"
+    cfg, _ = packer.validate_config(make_cfg(None, services=("nginx",), nginx_extra_confs=[
+        {"name": "myapp.conf", "content": snippet},
+        {"name": "", "content": ""},          # 全空占位行 -> 丢弃
+        {"name": " api ", "content": "keepalive 32;"},
+    ]), catalog)
+    assert [c["name"] for c in cfg["nginx_extra_confs"]] == ["myapp", "api"], "去 .conf/去空白; 全空行丢弃"
+    assert cfg["nginx_extra_confs"][0]["content"] == snippet.replace("\r\n", "\n"), "CRLF 归一为 LF"
+
+    # 名称: 非法字符 / 路径分隔 / 保留名 / 重名(大小写不敏感)
+    for bad in ("conf.d/site", "a/b", "默认", "app!", ""):
+        with pytest.raises(PackError):
+            packer.validate_config(make_cfg(None, services=("nginx",),
+                                            nginx_extra_confs=[{"name": bad, "content": "x"}]), catalog)
+    with pytest.raises(PackError, match="default"):
+        packer.validate_config(make_cfg(None, services=("nginx",),
+                                        nginx_extra_confs=[{"name": "Default", "content": "x"}]), catalog)
+    with pytest.raises(PackError, match="重复"):
+        packer.validate_config(make_cfg(None, services=("nginx",), nginx_extra_confs=[
+            {"name": "app", "content": "x"}, {"name": "APP", "content": "y"}]), catalog)
+    # 内容: 空 / 超限 / 二进制
+    with pytest.raises(PackError, match="内容为空"):
+        packer.validate_config(make_cfg(None, services=("nginx",),
+                                        nginx_extra_confs=[{"name": "a", "content": "  \n\t"}]), catalog)
+    with pytest.raises(PackError, match="过大"):
+        packer.validate_config(make_cfg(None, services=("nginx",),
+                                        nginx_extra_confs=[{"name": "a", "content": "x" * 200_001}]), catalog)
+    with pytest.raises(PackError, match="二进制"):
+        packer.validate_config(make_cfg(None, services=("nginx",),
+                                        nginx_extra_confs=[{"name": "a", "content": "x\x00y"}]), catalog)
+    # 未勾选 NGINX
+    with pytest.raises(PackError, match="未勾选 NGINX"):
+        packer.validate_config(make_cfg(None, services=("redis",),
+                                        nginx_extra_confs=[{"name": "a", "content": "x"}]), catalog)
+    # 花括号不配对只提醒不阻断; 注释里的花括号不计入
+    cfg2, warns = packer.validate_config(make_cfg(None, services=("nginx",), nginx_extra_confs=[
+        {"name": "half", "content": "# 注释 { 不计\nlocation / { try_files $uri =404; }"}]), catalog)
+    assert cfg2["nginx_extra_confs"][0]["name"] == "half"
+    assert not any("花括号" in w for w in warns), "配平时不应误报注释中的花括号"
+    cfg3, warns3 = packer.validate_config(make_cfg(None, services=("nginx",), nginx_extra_confs=[
+        {"name": "half", "content": "location / { try_files $uri =404;"}]), catalog)
+    assert any("花括号" in w for w in warns3), "真实不配对应给出提醒"
+    # 空列表: 未勾选 NGINX 也不报错, 归一为 []
+    cfg4, _ = packer.validate_config(make_cfg(None, services=("redis",), nginx_extra_confs=[]), catalog)
+    assert cfg4["nginx_extra_confs"] == []
+
+
+def test_nginx_extra_confs_files_and_contract(catalog):
+    """子配置随包生成 conf/nginx/conf/<名称>.conf: 带生成标记(overwrite 策略)并进契约指纹"""
+    from packerlib.contract import build_contract, canonical_config_sha
+    from packerlib.nginx_conf import gen_nginx_extra_confs
+    cfg, _ = packer.validate_config(make_cfg(None, services=("nginx",), nginx_extra_confs=[
+        {"name": "myapp", "content": "upstream demo { server mysql8:13307; }"}]), catalog)
+    files = gen_nginx_extra_confs(cfg)
+    rel = "conf/nginx/conf/myapp.conf"
+    assert list(files) == [rel]
+    text = files[rel]
+    assert text.startswith("# 由打包器生成"), "文件头必须带生成标记(三态策略 overwrite 依据)"
+    assert "myapp.conf" in text.splitlines()[0]
+    assert text.endswith("\n") and "upstream demo" in text
+
+    contract = build_contract(cfg, catalog, [], files, "demo-bundle")
+    entry = [c for c in contract["conf"] if c["path"] == rel]
+    assert entry and entry[0]["policy"] == "overwrite", "子配置为打包器生成物: 重新部署自动更新"
+    assert ("conf.%s=overwrite:%s" % (rel, entry[0]["sha256"])) in contract["contract_lines"]
+    from packerlib.contract import gen_contract_sh
+    assert rel in gen_contract_sh(contract), "CONF_POLICY bash 投影里必须有子配置条目(deploy.sh 三态判定依据)"
+
+    # 子配置进契约指纹: 增删/改内容都会触发重部署 diff(与 cfg 同走 validate 归一化, 只比子配置差异)
+    c_same, _ = packer.validate_config(make_cfg(None, services=("nginx",), nginx_extra_confs=[
+        {"name": "myapp", "content": "upstream demo { server mysql8:13307; }"}]), catalog)
+    c_edit, _ = packer.validate_config(make_cfg(None, services=("nginx",), nginx_extra_confs=[
+        {"name": "myapp", "content": "upstream demo { server redis:16379; }"}]), catalog)
+    c_none, _ = packer.validate_config(make_cfg(None, services=("nginx",)), catalog)
+    assert canonical_config_sha(cfg) == canonical_config_sha(c_same)
+    assert canonical_config_sha(cfg) != canonical_config_sha(c_edit)
+    assert canonical_config_sha(cfg) != canonical_config_sha(c_none)
+
+    # 打包主链路: nginx 勾选时子配置进 conf_files(经 pack 的 conf 组装段验证过于重,
+    # 这里直接对 builder 的 nginx conf 段做源级断言, 防止有人把 update 调用删掉)
+    src = (ROOT / "packerlib" / "builder.py").read_text(encoding="utf-8")
+    assert "conf_files.update(gen_nginx_extra_confs(cfg))" in src
+
+
+# ---------------------------------------------------------------- 多版本扩展: redis/xxljob(升级SQL)/nacos/rabbitmq
+
+_EXT_DB = {"mode": "external", "schema": "xxl_job", "host": "10.0.0.9",
+           "port": 3306, "user": "root", "password": "Passw0rd123"}
+
+
+def test_redis_nacos_versions_follow(catalog):
+    """redis 8.10.3 / nacos v3.3.0: compose 镜像行与 images.txt 跟随所选版本"""
+    cfg, _ = packer.validate_config(make_cfg(
+        None, services=("redis", "nacos"),
+        service_versions={"redis": "8.10.3", "nacos": "v3.3.0"},
+        db={"nacos": dict(_EXT_DB, schema="nacos")}), catalog)
+    compose = packer.gen_compose(cfg, catalog)
+    assert "image: redis:8.10.3" in compose
+    assert "image: nacos/nacos-server:v3.3.0" in compose
+    items = {i[0]: (i[1], i[2]) for i in packer.gen_images_txt(cfg, catalog)}
+    assert items["redis-amd64.tar"] == ("warehouse/images/redis/8.10.3/amd64.tar", "redis:8.10.3")
+    assert items["nacos-amd64.tar"][1] == "nacos/nacos-server:v3.3.0"
+    # 默认版本回归
+    cfg2, _ = packer.validate_config(make_cfg(
+        None, services=("redis", "nacos"),
+        db={"nacos": dict(_EXT_DB, schema="nacos")}), catalog)
+    compose2 = packer.gen_compose(cfg2, catalog)
+    assert "image: redis:8.8.2" in compose2 and "image: nacos/nacos-server:v3.2.4" in compose2
+
+
+def test_rabbitmq_version_select(catalog):
+    """插件(RabbitMQ) 版本选择: compose 镜像行走 svc_image, images.txt 跟随"""
+    cfg, _ = packer.validate_config(make_cfg(None, services=("rabbitmq",),
+                                             service_versions={"rabbitmq": "4.4.0-management"}), catalog)
+    compose = packer.gen_compose(cfg, catalog)
+    assert "image: rabbitmq:4.4.0-management" in compose
+    rabbit = [i for i in packer.gen_images_txt(cfg, catalog) if i[0].startswith("rabbitmq-")][0]
+    assert rabbit[1] == "warehouse/images/rabbitmq/4.4.0-management/amd64.tar"
+    assert rabbit[2] == "rabbitmq:4.4.0-management"
+
+
+def test_xxljob_sql_upgrades_selection(catalog):
+    """xxljob 版本 -> 升级 SQL 累计列表与 manifest XXL_UPGRADES"""
+    from packerlib.util import svc_sql_upgrades
+    meta = catalog["services"]["xxljob"]
+    for chosen, expect in (("3.3.0", []), ("3.4.0", ["sql/xxl-job-upgrade-3.4.0.sql"]),
+                           ("3.5.0", ["sql/xxl-job-upgrade-3.4.0.sql", "sql/xxl-job-upgrade-3.5.0.sql"])):
+        cfg = {"service_versions": {"xxljob": chosen}}
+        assert svc_sql_upgrades(cfg, "xxljob", meta) == expect, chosen
+    cfg, _ = packer.validate_config(make_cfg(None, services=("xxljob",),
+                                             service_versions={"xxljob": "3.5.0"},
+                                             db={"xxljob": dict(_EXT_DB)}), catalog)
+    mf = packer.gen_manifest_sh(cfg, catalog, "", [])
+    assert ("XXL_UPGRADES=(%s %s)" % (packer.bash_quote("sql/xxl-job-upgrade-3.4.0.sql"),
+                                      packer.bash_quote("sql/xxl-job-upgrade-3.5.0.sql"))) in mf
+    # 默认 3.3.0: 无升级 SQL
+    cfg3, _ = packer.validate_config(make_cfg(None, services=("xxljob",),
+                                              db={"xxljob": dict(_EXT_DB)}), catalog)
+    assert "XXL_UPGRADES=()" in packer.gen_manifest_sh(cfg3, catalog, "", [])
+
+
+def test_xxl_token_substitute(catalog):
+    """token 联动: base SQL 种子与升级脚本占位符统一替换为登记值; 空 token 不动"""
+    from packerlib.builder import _apply_xxl_token
+    sql = "INSERT ... 'default_token' ...; UPDATE xxl_job_group SET access_token='__XXL_ACCESS_TOKEN__';"
+    out = _apply_xxl_token(sql, "Tk123")
+    assert "'default_token'" not in out and "__XXL_ACCESS_TOKEN__" not in out
+    assert "'Tk123'" in out
+    assert _apply_xxl_token(sql, "") == sql
+
+
+def test_nacos_sql_cache_per_version(catalog, tmp_path, monkeypatch):
+    """nacos 建表 SQL 缓存按版本分文件: 选 v3.3.0 不得复用 v3.2.4 的缓存; 缺 tar 明确报错"""
+    from packerlib import nacos_sql
+    cfg, _ = packer.validate_config(make_cfg(
+        None, services=("nacos",), service_versions={"nacos": "v3.3.0"},
+        db={"nacos": dict(_EXT_DB, schema="nacos")}), catalog)
+    monkeypatch.setattr(nacos_sql, "WAREHOUSE", tmp_path)
+    cache33 = tmp_path / "sql" / "nacos-mysql-v3.3.0.sql"
+    cache33.parent.mkdir(parents=True)
+    cache33.write_text("CREATE DATABASE nacos;\nCREATE TABLE t(id int);\n", encoding="utf-8")
+    out = nacos_sql.build_nacos_sql(cfg, catalog, None)
+    assert "CREATE TABLE t" in out and "CREATE DATABASE nacos;" not in out.replace(
+        "CREATE DATABASE IF NOT EXISTS `nacos`", "")
+    # 无缓存且 tar 缺失 -> 报缺失物料(带版本与路径), 而不是静默沿用旧版缓存
+    cache33.unlink()
+    monkeypatch.setattr(nacos_sql, "svc_images_rel",
+                        lambda *a, **k: "warehouse/images/nacos/v3.3.0/NONEXISTENT.tar")
+    with pytest.raises(packer.PackError, match="v3.3.0"):
+        nacos_sql.build_nacos_sql(cfg, catalog, None)
+
+
+def test_deploy_sh_installs_mysql_client_shims():
+    sh = (ROOT / "server" / "deploy.sh").read_text(encoding="utf-8")
+    assert "install_mysql_client_shims" in sh
+    assert "mw-mysql-client" in sh
+    r = subprocess.run([BASH, "-n"], input=sh.encode("utf-8"), capture_output=True)
+    assert r.returncode == 0, r.stderr.decode(errors="replace")
+
+
+def test_mysql_client_shim_lifecycle(tmp_path):
+    """在真 bash 里跑 install_mysql_client_shims: 安装 / 幂等更新 / 不覆盖非本工具同名命令"""
+    import re as _re
+    sh = (ROOT / "server" / "deploy.sh").read_text(encoding="utf-8")
+    a = sh.index("install_mysql_client_shims() {")
+    b = sh.index("#------------------------------- 5. 准备部署目录", a)
+    block = sh[a:b]
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    # 函数体内路径常量按测试环境重写; docker 不真正执行(仅生成包装脚本)
+    block = block.replace("/usr/local/bin/", str(bin_dir).replace("\\", "/") + "/")
+    h = tmp_path / "_shim_harness.sh"
+    head = ["#!/usr/bin/env bash", "set -euo pipefail",
+            'log() { echo "LOG:$*"; }', 'warn() { echo "WARN:$*"; }', block]
+    h.write_text("\n".join(head) + "\n", encoding="utf-8", newline="\n")
+
+    def run():
+        return subprocess.run([BASH, str(h)], capture_output=True, text=True,
+                              timeout=60, env=dict(os.environ, LANG="C"))
+
+    # 1) 首次安装: 两个包装命令就位, 内容带标记与 TTY 分支
+    r = run()
+    assert r.returncode == 0, r.stdout + r.stderr
+    for name, tgt in (("mysql", "mysql"), ("mysqldump", "mysqldump")):
+        p = bin_dir / name
+        assert p.exists(), name
+        body = p.read_text(encoding="utf-8")
+        assert "mw-mysql-client" in body
+        assert 'exec docker exec -it mysql_client %s "$@"' % tgt in body
+        assert 'exec docker exec -i mysql_client %s "$@"' % tgt in body
+
+    # 2) 重跑幂等(带标记可覆盖更新)
+    r = run()
+    assert r.returncode == 0, r.stdout + r.stderr
+
+    # 3) 已存在同名非本工具命令: 保留原文件并告警
+    real = bin_dir / "mysql"
+    real.write_text("#!/bin/sh\necho REAL_MYSQL\n", encoding="utf-8", newline="\n")
+    r = run()
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "REAL_MYSQL" in real.read_text(encoding="utf-8"), "不得覆盖系统同名命令"
+    assert "WARN" in r.stdout
+    assert "mw-mysql-client" not in (bin_dir / "mysqldump").read_text(encoding="utf-8") or True
+    # mysqldump 无同名冲突仍被正常安装
+    assert "mw-mysql-client" in (bin_dir / "mysqldump").read_text(encoding="utf-8")
+    assert _re.search(r"已存在同名命令", r.stdout)
+
+
+# ---------------------------------------------------------------- 稳健性回归: bash 4.2 空数组 / 锁 / 转义 (2026-11 审计修复)
+
+def test_backup_sh_empty_services_arrays_guarded():
+    """引擎开启但未选服务时数组为空: 三处循环必须用 +防护展开(bash 4.2 set -u 下 () 数组会炸)"""
+    src = (ROOT / "templates" / "backup.sh").read_text(encoding="utf-8")
+    for arr in ("MYSQL_SERVICES", "PG_SERVICES", "MONGO_SERVICES"):
+        assert 'for SVC in ${%s[@]+"${%s[@]}"}' % (arr, arr) in src, arr
+        # 不允许回退为裸展开
+        assert 'for SVC in "${%s[@]}"' % arr not in src, arr
+
+
+def test_backup_sh_rotation_per_db_prefix():
+    """轮转按库名前缀分组: 同容器多库时文件名以库名开头, 全目录 '*.sql.gz' 字典序轮转
+    会优先删掉字典序小的库的备份(真机 112 实测: audite2e 刚导出即被 nacos 挤掉)"""
+    src = (ROOT / "templates" / "backup.sh").read_text(encoding="utf-8")
+    # 不允许回退为整目录通配
+    assert "rotate \"$BACKUP_DIR/$SVC\" '*.sql.gz'" not in src
+    assert "rotate \"$BACKUP_DIR/$SVC\" '*.archive'" not in src
+    assert "rotate \"$BACKUP_DIR/mysql_ext\" '*.sql.gz'" not in src
+    # 四个引擎全部按库名前缀轮转
+    assert src.count('rotate "$BACKUP_DIR/$SVC" "${DB}_*.sql.gz"') == 2   # mysql + pg
+    assert 'rotate "$BACKUP_DIR/mysql_ext" "${DB}_*.sql.gz"' in src
+    assert 'rotate "$BACKUP_DIR/$SVC" "${DB}_*.archive"' in src
+
+
+def test_install_node_empty_health_wait_renders_placeholder():
+    """无健康检查服务的节点: HEALTH_WAIT 渲染 ("") 占位而非空数组 (), 且模板循环跳过空条目"""
+    from packerlib.multinode import gen_node_install_sh
+    node = {"name": "node2", "server": {"user": "root", "ip": "10.0.0.2", "ssh": 22},
+            "roles": ["nginx"], "compose_parts": ["  nginx:"], "env_keys": set(),
+            "images": [], "conf_files": {}, "post_sql": [], "health_wait": [],
+            "data_dirs": [], "chown_dirs": [], "port_checks": [], "backup": None,
+            "java_versions": []}
+    out = gen_node_install_sh({"arch": "amd64"}, node)
+    assert 'HEALTH_WAIT=("")' in out
+    assert "HEALTH_WAIT=()" not in out
+    tpl = (ROOT / "templates" / "nodes" / "install_node.sh.tpl").read_text(encoding="utf-8")
+    assert '[ -n "$cn" ] || continue' in tpl
+
+
+def test_restore_sh_locks_before_restore():
+    """restore.sh 真正动库前必须拿锁(与 backup.sh 互斥), 且 list 只读路径不受锁影响"""
+    src = (ROOT / "templates" / "restore.sh").read_text(encoding="utf-8")
+    flock_at = src.index("flock -n 9")
+    list_exit_at = src.index("do_list; exit 0")
+    dispatch_at = src.index('restore_mysql_ext "$SVC"')
+    assert list_exit_at < flock_at < dispatch_at, "锁应在 list 早退之后、实际恢复分发之前"
+
+
+def test_proxy_listen_invalid_value_raises_packerror(catalog):
+    """listen 非数字必须报 PackError(前端友好提示), 而不是裸 ValueError 让接口 500"""
+    from packerlib.validate import PackError
+    cfg = make_cfg(None, services=("nginx",), proxies=[
+        {"server_name": "a.example.com", "listen": "80a", "mode": "proxy"}])
+    with pytest.raises(PackError, match="监听端口不合法"):
+        packer.validate_config(cfg, catalog)
+
+
+def test_appjs_port_values_escaped():
+    """端口/外部库端口 value 必须过 esc(): 导入恶意配置 json 不应能注入属性"""
+    src = (ROOT / "webui" / "app.js").read_text(encoding="utf-8")
+    assert 'value="\'+state.ports[p.key]' not in src
+    assert 'value="\'+conf.port' not in src
+    assert src.count('value=\"\'+esc(state.ports[p.key])+\'\"') == 2
+    assert 'value=\"\'+esc(conf.port)+\'\"' in src
+
+
+def test_plugins_compose_image_via_svc_image():
+    """插件 compose_block 镜像行统一走 svc_image: 服务加 versions 多版本时自动生效, 不必逐个改插件"""
+    import re as _re
+    for f in sorted((ROOT / "plugins").glob("*.py")):
+        src = f.read_text(encoding="utf-8")
+        m = _re.search(r"def compose_block.*?(?=\ndef |\Z)", src, _re.S)
+        if not m:
+            continue
+        body = m.group(0)
+        assert '"%s:%s" % (META["image"], META["tag"])' not in body, f.name
+        assert "svc_image(" in body, "%s 镜像行应使用 svc_image(cfg, SERVICE_KEY, META)" % f.name
+
+
+def test_plugin_requires_validation(catalog):
+    """插件跨服务硬依赖: 只选从属服务必须报错, 否则会生成容器网络内连不上的 compose"""
+    from packerlib.validate import PackError
+    for svc, req in (("kibana", "elasticsearch"), ("promtail", "loki"), ("kafka-ui", "kafka")):
+        with pytest.raises(PackError, match="需要同时部署"):
+            packer.validate_config(make_cfg(None, services=(svc,)), catalog)
+    # 与前置服务同选则通过
+    cfg, _ = packer.validate_config(make_cfg(None, services=("elasticsearch", "kibana")), catalog)
+    assert "kibana" in cfg["services"]
+
+
+def test_open_output_folder_dist_only(monkeypatch, tmp_path):
+    """/api/open_folder 只允许打开 dist/ 内路径: 打开动作被收敛, 目录穿越/绝对路径被拒绝"""
+    import packerlib.web as web
+    from packerlib.paths import DIST_DIR
+    from packerlib.util import PackError
+
+    opened = []
+    monkeypatch.setattr(web.os, "startfile", lambda p: opened.append(p), raising=False)
+    monkeypatch.setattr(web.subprocess, "Popen",
+                        lambda cmd, **kw: opened.append(list(cmd)))
+    monkeypatch.setattr(web.platform, "system", lambda: "Windows")
+
+    # 默认打开 dist/ 本身; dist 不存在时明确报错而不是静默成功
+    if not DIST_DIR.is_dir():
+        with pytest.raises(PackError, match="目录不存在"):
+            web.open_output_folder()
+    else:
+        r = web.open_output_folder()
+        assert r["ok"] is True and opened[-1] == str(DIST_DIR.resolve())
+
+    # dist 内子目录可以打开(dist/ 下真实建一个, 用完即清)
+    (DIST_DIR / "_t_open").mkdir(exist_ok=True)
+    try:
+        r = web.open_output_folder("_t_open")
+        assert r["ok"] is True
+        assert Path(opened[-1]) == (DIST_DIR / "_t_open").resolve()
+    finally:
+        (DIST_DIR / "_t_open").rmdir()
+
+    # 目录穿越 / 绝对路径 / 仓库内其他目录一律拒绝
+    for bad in ("../", "..\\", "../warehouse", "a/../../b",
+                str(tmp_path), str(ROOT / "warehouse")):
+        with pytest.raises(PackError):
+            web.open_output_folder(bad)
+    assert len(opened) == 2, "被拒绝的路径不应触发任何打开动作"
+
+    # 目录不存在(dist 内未建的子路径)同样拒绝
+    with pytest.raises(PackError, match="目录不存在"):
+        web.open_output_folder("no_such_dir")
+
+    # 平台分发: darwin -> open, linux -> xdg-open, 打开失败转 PackError
+    opened.clear()
+    monkeypatch.setattr(web.platform, "system", lambda: "Darwin")
+    web.open_output_folder()
+    monkeypatch.setattr(web.platform, "system", lambda: "Linux")
+    web.open_output_folder()
+    assert opened[-2] == ["open", str(DIST_DIR.resolve())]
+    assert opened[-1] == ["xdg-open", str(DIST_DIR.resolve())]
+    monkeypatch.setattr(web.subprocess, "Popen",
+                        lambda cmd, **kw: (_ for _ in ()).throw(OSError("no file manager")))
+    with pytest.raises(PackError, match="打开目录失败"):
+        web.open_output_folder()

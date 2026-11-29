@@ -108,6 +108,16 @@ else
   log "无备份定时任务"
 fi
 
+# ---- 2b. 清理 MySQL 客户端包装命令(仅限本工具安装的, 系统自有同名命令不动) ----
+if grep -q '^  mysql_client:' "$COMPOSE" 2>/dev/null; then
+  for b in mysql mysqldump; do
+    if [ -f "/usr/local/bin/$b" ] && grep -q "mw-mysql-client" "/usr/local/bin/$b" 2>/dev/null; then
+      rm -f "/usr/local/bin/$b"
+      log "已移除包装命令 /usr/local/bin/$b"
+    fi
+  done
+fi
+
 # ---- 3. 可选: 删除数据目录 (仅限部署目录内的 bind 目录, 目录外一律不动) ----
 if [ "$PURGE" -eq 1 ]; then
   if [ "$YES" -ne 1 ]; then

@@ -10,7 +10,8 @@ from .contract import SCHEMA_VERSION
 from .paths import BASE_DIR, WAREHOUSE
 from .yamlcompat import safe_load as yaml_safe_load
 from .util import (LINUX_PATH_RE, MIRROR_RE, PASSWORD_RE, PROJECT_RE, USERNAME_RE,
-                   WEBHOOK_RE, PackError, is_multihost, master_server_ip, tr, valid_ipv4)
+                   WEBHOOK_RE, PackError, is_multihost, master_server_ip,
+                   svc_images_rel, tr, valid_ipv4)
 
 
 # ---------------------------------------------------------------- 配置校验
@@ -73,6 +74,34 @@ def validate_config(cfg, catalog):
             raise PackError("%s 不支持 %s 架构 (%s)|%s does not support %s architecture (%s)"
                             % (tr(meta["label"], "zh"), arch, meta.get("note", "").partition("|")[0],
                                tr(meta["label"], "en"), arch, meta.get("note", "").partition("|")[2]))
+
+    # ---- 插件跨服务硬依赖(如 kibana->elasticsearch): 只选从属服务会生成容器网络内连不上的 compose ----
+    for s in services:
+        for req in (catalog["services"][s].get("requires") or []):
+            if req not in services:
+                smeta, rmeta = catalog["services"][s], catalog["services"][req]
+                raise PackError("%s 需要同时部署 %s (通过容器网络直连, 缺少前置服务无法运行)|"
+                                "%s requires %s to be deployed together (direct in-container networking)"
+                                % (tr(smeta["label"], "zh"), tr(rmeta["label"], "zh"),
+                                   tr(smeta["label"], "en"), tr(rmeta["label"], "en")))
+
+    # ---- 服务多版本选择(可选): 只保留已选且确有 versions 表的服务, 版本必须存在于表中 ----
+    sv_raw = cfg.get("service_versions") or {}
+    norm_sv = {}
+    for s, v in (sv_raw.items() if isinstance(sv_raw, dict) else []):
+        if s not in services:
+            continue   # 未选服务的版本选择直接丢弃
+        meta = catalog["services"][s]
+        versions = meta.get("versions") or {}
+        if not versions:
+            continue   # 单版本服务没有可选项
+        v = str(v)
+        if v not in versions and v != str(meta.get("tag")):
+            raise PackError("%s 不存在版本 %s (可选: %s)|%s has no version %s (available: %s)"
+                            % (tr(meta["label"], "zh"), v, ", ".join(versions),
+                               tr(meta["label"], "en"), v, ", ".join(versions)))
+        norm_sv[s] = v
+    cfg["service_versions"] = norm_sv
 
     # ---- 端口 ----
     ports = cfg.get("ports") or {}
@@ -781,6 +810,10 @@ def validate_config(cfg, catalog):
         norm_extra[svc] = norm_rows
     cfg["extra_ports"] = norm_extra
 
+    # MySQL 客户端为 host 网络容器(共享宿主机网络栈), 不支持端口映射, 提前给出明确报错
+    if "mysql_client" in services and norm_extra.get("mysql_client"):
+        raise PackError("MySQL 客户端使用 host 网络, 无法配置端口映射|MySQL Client uses host networking, port mappings are not supported")
+
     # ---- 数据库备份策略(按数据库类型独立计划) ----
     b = cfg.get("backup") or {}
     engines_in = b.get("engines") if isinstance(b.get("engines"), dict) else {}
@@ -791,13 +824,16 @@ def validate_config(cfg, catalog):
                       for k in ("mysql", "pg", "mongo")}
     eng_of = {"mysql57": "mysql", "mysql8": "mysql", "postgres": "pg", "mongodb": "mongo"}
     have_engines = {eng_of[s] for s in backupable_services({"services": services})}
+    if "mysql_client" in services:
+        have_engines.add("mysql_ext")   # 外部库备份经 mysql_client 容器执行, 勾选客户端即视为可用
     norm_eng = {}
-    for key, label in (("mysql", "MySQL"), ("pg", "PostgreSQL"), ("mongo", "MongoDB")):
+    for key, label in (("mysql", "MySQL"), ("mysql_ext", "MySQL 外部库"),
+                       ("pg", "PostgreSQL"), ("mongo", "MongoDB")):
         e = engines_in.get(key) or {}
         enabled = bool(e.get("enabled"))
         if enabled and key not in have_engines:
             enabled = False
-            warns.append("未部署 %s, 其备份计划已忽略|%s not selected, its backup plan is ignored" % (label, label))
+            warns.append("未部署 %s 所需的服务, 其备份计划已忽略|%s not selected, its backup plan is ignored" % (label, label))
         if enabled:
             try:
                 days = sorted({int(d) for d in (e.get("days") or [])})
@@ -814,6 +850,24 @@ def validate_config(cfg, catalog):
             if not 1 <= keep <= 999:
                 raise PackError("%s 备份保留份数必须 1-999|%s backup retention must be 1-999" % (label, label))
             norm_eng[key] = {"enabled": True, "days": days, "hour": hour, "keep": keep}
+            if key == "mysql_ext":
+                # 外部库连接信息: 与 nacos/xxljob 外部库同规则校验, 随 backup.conf 落盘(600)
+                host = str(e.get("host") or "").strip()
+                if not host:
+                    raise PackError("MySQL 外部库备份地址不能为空|External MySQL backup host is required")
+                try:
+                    bport = int(e.get("port", 3306))
+                except (TypeError, ValueError):
+                    raise PackError("MySQL 外部库备份端口不合法|External MySQL backup port invalid")
+                if not (1 <= bport <= 65535):
+                    raise PackError("MySQL 外部库备份端口超出范围|External MySQL backup port out of range")
+                user = str(e.get("user") or "").strip()
+                password = str(e.get("password") or "")
+                if not USERNAME_RE.match(user):
+                    raise PackError("MySQL 外部库备份账号不合法|External MySQL backup user invalid")
+                if not password or not PASSWORD_RE.match(password):
+                    raise PackError("MySQL 外部库备份密码含不合法字符(禁止 空格 和 $ ` \" ' \\ ; |)|External MySQL backup password contains illegal characters (space and $ ` \" ' \\ ; | forbidden)")
+                norm_eng[key].update({"host": host, "port": bport, "user": user, "password": password})
         else:
             norm_eng[key] = {"enabled": False, "days": [], "hour": 3, "keep": 7}
     bdir = str(b.get("dir") or "/data/backup/db").strip()
@@ -843,11 +897,12 @@ def validate_config(cfg, catalog):
             sn = str(p.get("server_name") or "").strip()
             if not sn or not re.match(r"^[A-Za-z0-9._\-*]+( +[A-Za-z0-9._\-*]+)*$", sn):
                 raise PackError("反代站点 %d 域名不合法(多个用空格分隔, 通配用 *): %r|Proxy site %d invalid server_name (space-separated, wildcard *): %r" % (no, sn, no, sn))
-            key = (int(p.get("listen") or 80), sn.lower())
             try:
                 listen = int(p.get("listen") or 80)
             except (TypeError, ValueError):
-                raise PackError("反代站点 %d 监听端口不合法" % no)
+                raise PackError("反代站点 %d 监听端口不合法|Proxy site %d invalid listen port: %r"
+                                % (no, no, p.get("listen")))
+            key = (listen, sn.lower())
             if listen not in ctn_ports:
                 raise PackError("反代站点 %d 监听端口 %d 未映射进 nginx 容器, 请先到端口映射为 NGINX 添加自定义映射(宿主机:%d → 容器:%d)"
                                 % (no, listen, listen, listen))
@@ -931,6 +986,50 @@ def validate_config(cfg, catalog):
                 "_gw": bool(p.get("_gw")),   # 后端指向宿主机: nginx 容器需要 host-gateway
             })
     cfg["proxies"] = norm_px
+
+    # ---- NGINX 子配置(勾选 NGINX 才生效; 用户粘贴的 conf.d 片段, http 上下文) ----
+    extra_confs = cfg.get("nginx_extra_confs") or []
+    if extra_confs and "nginx" not in services:
+        raise PackError("配置了 NGINX 子配置, 但中间件未勾选 NGINX|NGINX extra configs present but NGINX is not selected")
+    norm_xc = []
+    if extra_confs:
+        if len(extra_confs) > 50:
+            raise PackError("NGINX 子配置数量过多(最多 50 个)|Too many NGINX extra configs (max 50)")
+        seen_xc = set()
+        for i, c in enumerate(extra_confs):
+            c = c if isinstance(c, dict) else {}
+            no = i + 1
+            name = str(c.get("name") or "").strip()
+            content = str(c.get("content") or "").replace("\r\n", "\n").replace("\r", "\n")
+            if not name and not content.strip():
+                continue   # 全空占位行(与前端 buildConfig 同口径): 丢弃
+            if name.lower().endswith(".conf"):
+                name = name[:-len(".conf")]
+            if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", name or ""):
+                raise PackError("NGINX 子配置 %d 名称不合法(仅限英文/数字/._-, 不含路径分隔与扩展名): %r"
+                                "|NGINX extra config %d invalid name (letters/digits/._- only, no path or extension): %r"
+                                % (no, name, no, name))
+            if name.lower() == "default":
+                raise PackError("NGINX 子配置 %d 名称 default 被反代向导占用, 请换一个"
+                                "|NGINX extra config %d: name 'default' is taken by the reverse-proxy wizard" % (no, no))
+            if name.lower() in seen_xc:
+                raise PackError("NGINX 子配置 %d 名称重复: %s|NGINX extra config %d duplicate name: %s" % (no, name, no, name))
+            seen_xc.add(name.lower())
+            if not content.strip():
+                raise PackError("NGINX 子配置 %s 内容为空, 请粘贴 nginx 配置片段"
+                                "|NGINX extra config '%s' is empty; paste an nginx snippet" % (name, name))
+            if len(content) > 200_000:
+                raise PackError("NGINX 子配置 %s 内容过大(>200KB)|NGINX extra config '%s' too large (>200KB)" % (name, name))
+            if "\x00" in content:
+                raise PackError("NGINX 子配置 %s 含二进制字符|NGINX extra config '%s' contains binary data" % (name, name))
+            # 花括号配平只做提醒不做硬错: 注释/正则里合法出现花括号的写法太多, 误报会挡住用户
+            _body = "\n".join(l for l in content.splitlines() if not l.lstrip().startswith("#"))
+            if _body.count("{") != _body.count("}"):
+                warns.append("NGINX 子配置 %s 花括号不配对, 可能粘贴不完整; 仍按原样打包, nginx 启动时会校验"
+                             "|NGINX extra config '%s': unbalanced braces (incomplete paste?); packed as-is, nginx validates on start"
+                             % (name, name))
+            norm_xc.append({"name": name, "content": content})
+    cfg["nginx_extra_confs"] = norm_xc
 
     # ---- 数据库(nacos / xxljob) ----
     db = cfg.get("db") or {}
@@ -1024,7 +1123,7 @@ def check_warehouse(cfg, catalog):
         if s == "kafka" and kafka_cluster:
             continue   # 集群形态用 bitnami 镜像, 单节点镜像 tar 不需要
         meta = catalog["services"][s]
-        need_imgs[meta["images"][arch]] = True
+        need_imgs[svc_images_rel(cfg, s, meta, arch)] = True
     if kafka_cluster:
         kc = getattr(PLUGINS.get("kafka"), "CLUSTER", None)
         if kc and kc["images"][arch]:

@@ -6,6 +6,8 @@ Loki 插件 (日志聚合, 单节点文件存储; 配合 promtail 采集容器�
   warehouse/images/loki/3.7.7/amd64.tar
   warehouse/images/loki/3.7.7/arm64.tar
 """
+from packerlib.util import svc_image
+
 SERVICE_KEY = "loki"
 
 META = {
@@ -44,7 +46,7 @@ def compose_block(cfg, ports, ctx):
     networks:
       - app-network""" % {
         "svc": SERVICE_KEY,
-        "image": "%s:%s" % (META["image"], META["tag"]),
+        "image": svc_image(cfg, SERVICE_KEY, META),
         "port": ports["loki"],
     }
 

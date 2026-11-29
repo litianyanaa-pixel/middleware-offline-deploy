@@ -150,3 +150,22 @@ def gen_nginx_confs(cfg, catalog):
             out += _px_server_block(s, up, no, listen=s["listen"], ssl=False)
 
     return "\n".join(out) + "\n"
+
+
+def gen_nginx_extra_confs(cfg):
+    """NGINX 子配置: 用户在打包器粘贴的 conf.d 片段, 每段一个独立文件。
+
+    部署位置 conf/nginx/conf/<名称>.conf → 容器 /etc/nginx/conf.d/<名称>.conf,
+    由主配置的 `include /etc/nginx/conf.d/*.conf;` 在 http 上下文自动加载,
+    所以片段只能是 http 级内容(server/upstream/location 等, stream/mail 块不适用)。
+    文件头带「由打包器生成」标记 → 契约三态策略 overwrite: 重新部署时更新;
+    用户在服务器上手工改过(标记被抹掉)则保留原文件并附 .packer-new。
+    """
+    out = {}
+    for c in (cfg.get("nginx_extra_confs") or []):
+        body = str(c.get("content") or "")
+        if not body.endswith("\n"):
+            body += "\n"
+        out["conf/nginx/conf/%s.conf" % c["name"]] = (
+            "# 由打包器生成 — NGINX 子配置 %s.conf (回到打包器修改后重新打包可更新)\n%s" % (c["name"], body))
+    return out

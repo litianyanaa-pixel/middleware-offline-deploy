@@ -5,8 +5,8 @@
 本模块只负责计算各节点的占位值并渲染。"""
 from .catalog import PLUGINS
 from .paths import SERVER_SH, TPL_DIR, log
-from .util import (PackError, bash_quote, env_quote, has_multihost, is_multihost,
-                   master_server_ip, tr)
+from .util import (KRAFT_CLUSTER_ID, PackError, bash_quote, env_quote, has_multihost,
+                   is_multihost, master_server_ip, svc_image, svc_images_rel, tr)
 
 
 # ---------------------------------------------------------------- 节点脚本模板渲染
@@ -33,9 +33,6 @@ def _render_tpl(fname, mapping):
         i = out.find("@@")
         raise PackError("节点脚本模板 %s 残留未替换占位符 (附近: %s)" % (fname, out[i:i + 40]))
     return out
-
-
-KRAFT_CLUSTER_ID = "iZWRiSqjZAlYwlKEqHFQWI"
 
 
 # ---------------------------------------------------------------- 多机节点产物生成
@@ -136,7 +133,7 @@ def _node_mysql_block(cfg, catalog, svc, role, replica_no=1):
       start_period: 300s
     networks:
       - app-network""" % {
-        "image": "%s:%s" % (meta["image"], meta["tag"]),
+        "image": svc_image(cfg, svc, meta),
         "cn": svc,
         "host_port": host_port,
         "init_vol": "\n      - ./%(cn)s/init:/docker-entrypoint-initdb.d" % {"cn": svc} if role == "master" else "",
@@ -184,7 +181,7 @@ def _node_redis_blocks(cfg, catalog, role, master_ip):
       - ./redis/sentinel.conf:/usr/local/etc/redis/sentinel.conf:ro
     networks:
       - app-network""" % {
-        "image": "%s:%s" % (meta["image"], meta["tag"]),
+        "image": svc_image(cfg, "redis", meta),
         "port": ports["redis"] if role == "master" else ports["redis_replica"],
         "replicaof": replicaof,
         "sentinel_port": ports.get("redis_sentinel", 26379),
@@ -291,9 +288,6 @@ def gen_nodes(cfg, catalog):
             }
         return acc[idx]
 
-    def add_image(plan, svc_or_key, rel, short):
-        plan["images"].append(("%s-%s.tar" % (svc_or_key, cfg["arch"]), rel, short))
-
     # ---- Kafka 节点 ----
     if is_multihost(cfg, "kafka"):
         kc = PLUGINS["kafka"].CLUSTER
@@ -319,8 +313,8 @@ def gen_nodes(cfg, catalog):
         p["roles"].append("%s#master" % s)
         p["compose_parts"].append(_node_mysql_block(cfg, catalog, s, "master"))
         p["env_keys"].add("MYSQL_ROOT_PASSWORD")
-        p["images"].append(("%s-%s.tar" % (s, cfg["arch"]), meta["images"][cfg["arch"]],
-                            "%s:%s" % (meta["image"], meta["tag"])))
+        p["images"].append(("%s-%s.tar" % (s, cfg["arch"]), svc_images_rel(cfg, s, meta, cfg["arch"]),
+                            svc_image(cfg, s, meta)))
         p["conf_files"]["conf/%s/my.cnf" % s] = TPL_DIR / "mysql-my.cnf"
         p["health_wait"].append(s)
         p["data_dirs"] += ["%s/data" % s, "%s/log" % s]
@@ -340,8 +334,8 @@ def gen_nodes(cfg, catalog):
             rp["roles"].append("%s#replica%d" % (s, r + 1))
             rp["compose_parts"].append(_node_mysql_block(cfg, catalog, s, "replica", r))
             rp["env_keys"].add("MYSQL_ROOT_PASSWORD")
-            rp["images"].append(("%s-%s.tar" % (s, cfg["arch"]), meta["images"][cfg["arch"]],
-                                 "%s:%s" % (meta["image"], meta["tag"])))
+            rp["images"].append(("%s-%s.tar" % (s, cfg["arch"]), svc_images_rel(cfg, s, meta, cfg["arch"]),
+                                 svc_image(cfg, s, meta)))
             rp["conf_files"]["conf/%s/my.cnf" % s] = TPL_DIR / "mysql-my.cnf"
             rp["health_wait"].append(s)
             rp["data_dirs"] += ["%s/data" % s, "%s/log" % s]
@@ -373,8 +367,8 @@ def gen_nodes(cfg, catalog):
         p["roles"].append("redis#master")
         p["compose_parts"].append(_node_redis_blocks(cfg, catalog, "master", master_ip))
         p["env_keys"].add("REDIS_PASSWORD")
-        p["images"].append(("redis-%s.tar" % cfg["arch"], meta["images"][cfg["arch"]],
-                            "%s:%s" % (meta["image"], meta["tag"])))
+        p["images"].append(("redis-%s.tar" % cfg["arch"], svc_images_rel(cfg, "redis", meta, cfg["arch"]),
+                            svc_image(cfg, "redis", meta)))
         p["conf_files"]["conf/redis/redis.conf"] = TPL_DIR / "redis.conf"
         p["conf_files"]["conf/redis/sentinel.conf"] = _node_sentinel_conf(cfg, master_ip, mport, master_ip)
         p["health_wait"] += ["redis", "redis-sentinel"]
@@ -387,8 +381,8 @@ def gen_nodes(cfg, catalog):
             rp["roles"].append("redis#replica%d" % (r + 1))
             rp["compose_parts"].append(_node_redis_blocks(cfg, catalog, "replica", master_ip))
             rp["env_keys"].add("REDIS_PASSWORD")
-            rp["images"].append(("redis-%s.tar" % cfg["arch"], meta["images"][cfg["arch"]],
-                                 "%s:%s" % (meta["image"], meta["tag"])))
+            rp["images"].append(("redis-%s.tar" % cfg["arch"], svc_images_rel(cfg, "redis", meta, cfg["arch"]),
+                                 svc_image(cfg, "redis", meta)))
             rp["conf_files"]["conf/redis/redis.conf"] = TPL_DIR / "redis.conf"
             rp["conf_files"]["conf/redis/sentinel.conf"] = _node_sentinel_conf(cfg, master_ip, mport,
                                                                                servers[idx]["ip"])
@@ -499,7 +493,8 @@ def gen_node_install_sh(cfg, node):
     return _render_tpl("install_node.sh.tpl", {
         "NAME": bash_quote(node["name"]),
         "JAVA_SH": _java_install_sh(node),
-        "HEALTH_WAIT": " ".join(bash_quote(n) for n in node["health_wait"]),
+        # 空 health_wait 时渲染 ("") 占位: bash 4.2 set -u 下 () 数组展开会 unbound variable
+        "HEALTH_WAIT": " ".join(bash_quote(n) for n in node["health_wait"]) or '""',
         "DATA_DIRS": " ".join(bash_quote(d) for d in node["data_dirs"]),
         "CHOWN_DIRS": " ".join(bash_quote(d) for d in node["chown_dirs"]),
         "POST_SQL": post_sql or '""',

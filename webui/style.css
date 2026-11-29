@@ -1,9 +1,9 @@
   :root{
     --txt:#1d1d1f; --txt2:#424245; --mut:#6e6e73;
     --line:rgba(29,29,31,.08); --line2:rgba(29,29,31,.15);
-    --acc:#007aff; --acc-h:#0066d6;
+    --acc:#007aff;
     --ok:#34c759; --warn:#c93400; --bad:#ff3b30; --bad-soft:rgba(255,59,48,.09);
-    --glass:rgba(255,255,255,.62); --edge:rgba(255,255,255,.72);
+    --edge:rgba(255,255,255,.72);
     --f-body:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
     --f-mono:"SF Mono",Consolas,"JetBrains Mono","Cascadia Mono","Courier New",monospace;
     --r-lg:18px;
@@ -49,7 +49,6 @@
     box-shadow:var(--sh-1), inset 0 1px 0 rgba(255,255,255,.8);transition:all .2s var(--spring)}
   .tbtn:hover{background:rgba(255,255,255,.88);transform:translateY(-1px);box-shadow:var(--sh-2), inset 0 1px 0 rgba(255,255,255,.9)}
   .tbtn:active{transform:translateY(0) scale(.97)}
-  .tbtn.warn{color:#d70015;border-color:rgba(255,59,48,.4)}
   /* 物料仓库/历史产物 出场动画: 页面加载后依次从右侧滑入 */
   #btnWh,#btnOut{animation:btnin .55s var(--spring) backwards}
   #btnWh{animation-delay:.12s}
@@ -92,23 +91,6 @@
     -webkit-text-fill-color:var(--txt);-webkit-box-shadow:0 0 0 1000px #fff inset;transition:background-color 99999s ease-out}
   input[data-port],input[data-eh],input[data-sec],#deploy_dir,#data_root,#project{font-family:var(--f-mono);font-variant-numeric:tabular-nums}
 
-  /* ---- 套件 ---- */
-  .suite-row{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:11px;margin-bottom:18px}
-  .suite{border:1px solid rgba(255,255,255,.8);border-radius:14px;padding:12px 14px;cursor:pointer;user-select:none;
-    background:rgba(255,255,255,.55);
-    box-shadow:var(--sh-1), inset 0 1px 0 rgba(255,255,255,.7);transition:all .25s var(--spring)}
-  .suite:hover{transform:translateY(-2px);box-shadow:var(--sh-2), inset 0 1px 0 rgba(255,255,255,.85)}
-  .suite.on{border:1px solid transparent;
-    background:linear-gradient(rgba(255,255,255,.85),rgba(255,255,255,.8)) padding-box, var(--grad) border-box;
-    box-shadow:0 4px 14px rgba(0,99,224,.16), inset 0 1px 0 rgba(255,255,255,.9)}
-  .suite .s-head{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600;color:var(--txt)}
-  .suite .s-head .tick{position:static;width:18px;height:18px;border-radius:50%;border:1.5px solid rgba(29,29,31,.18);background:#fff;flex:0 0 auto;transition:all .2s}
-  .suite.on .s-head .tick{background:var(--grad-acc);border-color:transparent;box-shadow:0 1px 4px rgba(0,99,224,.25)}
-  .suite .s-desc{font-size:12px;color:#6e6e73;margin:7px 0 9px;line-height:1.5}
-  .suite .s-members{display:flex;flex-wrap:wrap;gap:6px}
-  .suite .chip{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:#515154;background:rgba(120,120,128,.16);border:1px solid rgba(255,255,255,.7);border-radius:99px;padding:2.5px 9px}
-  .suite .chip img{width:13px;height:13px;object-fit:contain}
-
   /* ---- 中间件卡片 ---- */
   .svc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(206px,1fr));gap:11px}
   #catChips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
@@ -141,6 +123,13 @@
   .avatar .letter{color:#fff;font-weight:700;font-size:14px;width:100%;height:100%;display:flex;align-items:center;justify-content:center}
   .svc b{display:block;font-size:13.5px;font-weight:600;color:var(--txt)}
   .svc .ver{display:block;font-size:11px;color:var(--mut);font-family:var(--f-mono);word-break:break-all;line-height:1.5;margin-top:2px}
+  /* 多版本服务: 卡片上的版本下拉(.ver 复用为 select)。
+     display:block 会被拉伸到与标签文字同宽(如 XXL-Job-Admin 标签很长) -> 用 inline-block 按内容自适应 */
+  .svc select.sver{display:inline-block;width:fit-content;font-size:11px;font-family:var(--f-mono);color:var(--mut);
+    border:1px solid var(--line);border-radius:6px;background:transparent;padding:1px 4px;
+    min-width:72px;max-width:150px;cursor:pointer}
+  .svc select.sver:focus{outline:none;border-color:#007aff}
+  .svc select.sver:hover{color:var(--txt);border-color:#007aff66}
   .svc .foot{display:flex;justify-content:space-between;align-items:center;margin-top:11px;font-size:11.5px;color:var(--mut)}
   .svc .size{background:rgba(0,122,255,.07);border:1px solid rgba(0,122,255,.22);color:#0062cc;border-radius:99px;padding:2px 9px;font-family:var(--f-mono);font-size:11px}
   .svc .tick{position:absolute;top:12px;right:12px;width:18px;height:18px;border-radius:50%;border:1.5px solid rgba(29,29,31,.18);background:#fff;transition:all .2s}
@@ -166,22 +155,18 @@
   .arrow{color:#86868b;text-align:center;font-size:13px}
   .ctn{background:rgba(120,120,128,.14);border:1px solid rgba(255,255,255,.9);color:var(--txt2);border-radius:9px;height:34px;display:flex;align-items:center;justify-content:center;font-size:12.5px;font-family:var(--f-mono);font-variant-numeric:tabular-nums}
   #topoInfraBox .map-row{grid-template-columns:auto 1fr;gap:12px}
-  #topoInfraBox .map-row .ctn{white-space:nowrap;padding:0 12px;min-width:88px;font-family:var(--f-sans)}
+  #topoInfraBox .map-row .ctn{white-space:nowrap;padding:0 12px;min-width:88px;font-family:var(--f-body)}
   #topoInfraBox .map-row [data-cf],#topoInfraBox .map-row [data-cfl],#topoInfraBox .map-row [data-cfb],#topoInfraBox .map-row select{width:100%}
   /* ---- K8s 集群表单(后台表单规范: 右对齐标签140px + 单列录入区, 8px 间距基数, 输入框32px) ---- */
   #topoInfraBox .kform{max-width:780px}
   #topoInfraBox .kform .krow{display:flex;align-items:flex-start;gap:12px;margin-bottom:8px}
   #topoInfraBox .kform .kchips{display:grid;grid-template-columns:repeat(3, max-content);justify-content:start;gap:4px 18px}
-  #topoInfraBox .kform .krow2{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:8px}
-  #topoInfraBox .kform .krow2>label{flex:0 0 120px;text-align:right;line-height:32px;font-size:13px;color:var(--txt2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  #topoInfraBox .kform .krow2 .kfield{min-width:0}
   #topoInfraBox .kform .krow>label{flex:0 0 140px;text-align:right;line-height:32px;font-size:13px;color:var(--txt2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #topoInfraBox .kform .kfield{flex:1;min-width:0}
   #topoInfraBox .kform input[type=text],#topoInfraBox .kform select{width:100%;height:32px;border:1px solid rgba(120,120,128,.28);border-radius:8px;padding:0 10px;font-size:13px;background:#fff;color:var(--txt)}
   #topoInfraBox .kform input[type=text]:focus,#topoInfraBox .kform select:focus,#topoInfraBox .kform textarea:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 2px rgba(0,122,255,.15)}
   #topoInfraBox .kform textarea{width:100%;border:1px solid rgba(120,120,128,.28);border-radius:8px;padding:7px 10px;font-size:12.5px;font-family:var(--f-mono);background:#fff;color:var(--txt);line-height:1.5}
   #topoInfraBox .kform .khint{font-size:12px;color:var(--txt2);margin-top:4px;line-height:1.5}
-  #topoInfraBox .kform .ksec{font-weight:600;font-size:13px;margin:16px 0 8px;padding-top:12px;border-top:1px solid rgba(120,120,128,.15)}
   #topoInfraBox .kroles2{display:grid;grid-template-columns:1fr 1fr;gap:8px 24px;margin-bottom:4px}
   #topoInfraBox .kroles2 .krow{margin-bottom:0}
   #topoInfraBox .kroles2 .krolechks{display:flex;gap:12px;flex-wrap:wrap;align-items:center;min-height:32px}
@@ -593,9 +578,9 @@
     color-scheme:dark;
     --txt:#f2f2f7; --txt2:#d1d1d6; --mut:#98989f;
     --line:rgba(255,255,255,.10); --line2:rgba(255,255,255,.20);
-    --acc:#0a84ff; --acc-h:#3b9bff;
+    --acc:#0a84ff;
     --ok:#30d158; --warn:#ff9f0a; --bad:#ff453a; --bad-soft:rgba(255,69,58,.14);
-    --glass:rgba(30,30,34,.62); --edge:rgba(255,255,255,.10);
+    --edge:rgba(255,255,255,.10);
     --sh-1:0 2px 10px rgba(0,0,0,.32);
     --sh-2:0 6px 22px rgba(0,0,0,.48);
     --sh-3:0 18px 50px rgba(0,0,0,.62);
@@ -674,7 +659,7 @@
   .msg.err{background:rgba(255,69,58,.12);color:#ff9a92;border-color:rgba(255,69,58,.3)}
   .msg.warn{background:rgba(255,159,10,.12);color:#ffc060;border-color:rgba(255,159,10,.3)}
   .strength i{background:rgba(255,255,255,.14)}
-  #javaBox .jdetails,#topoInfraBox details,#topoInfraBox .kform .ksec{border-color:rgba(255,255,255,.12);background:rgba(255,255,255,.04)}
+  #javaBox .jdetails,#topoInfraBox details{border-color:rgba(255,255,255,.12);background:rgba(255,255,255,.04)}
   #topoInfraBox .kform input[type=text],#topoInfraBox .kform select,#topoInfraBox .kform textarea,
   #javaBox .kform input[type=text],#javaBox .kform select{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.16);color:var(--txt)}
   #topoInfraBox .kform .krow>label,#topoInfraBox .kform .krow2>label,
@@ -827,4 +812,34 @@
 @media (max-height:720px){
   #dhPlatforms{max-height:24vh}
   .dh-body{padding-top:12px}
+}
+
+/* ================================================================
+   打包记录 / 配置模板抽屉: 状态徽标 + 两段式删除确认
+   ================================================================ */
+.hst{font-size:10.5px;border-radius:99px;padding:1px 8px;white-space:nowrap;font-family:var(--f-mono)}
+.hst.ok{background:rgba(52,199,89,.15);color:#248a3d}
+.hst.bad{background:rgba(255,59,48,.15);color:#d70015}
+.hst.run{background:rgba(0,122,255,.12);color:#0064d1}
+.mini.arm{background:rgba(255,59,48,.12);color:#d70015;border-color:rgba(255,69,58,.35)}
+.dw .fbar input[type="text"]{border:1px solid var(--line2);border-radius:8px;padding:5px 10px;
+  font-size:12px;color:var(--txt);background:rgba(255,255,255,.6);min-width:0}
+.dw .fbar input[type="text"]:focus{outline:none;border-color:var(--acc);
+  box-shadow:0 0 0 3px rgba(0,122,255,.18)}
+@media (prefers-color-scheme: dark){
+  .hst.ok{background:rgba(48,209,88,.16);color:#7ee09a}
+  .hst.bad{background:rgba(255,69,58,.18);color:#ff9a92}
+  .hst.run{background:rgba(10,132,255,.16);color:#6cb6ff}
+  .mini.arm{background:rgba(255,69,58,.2);color:#ff9a92;border-color:rgba(255,69,58,.45)}
+  .dw .fbar input[type="text"]{background:rgba(255,255,255,.08);border-color:var(--line2);color:var(--txt)}
+}
+
+/* ================================================================
+   打包详情抽屉: 脱敏配置快照 + 物料清单
+   ================================================================ */
+.det-pre{max-height:260px;overflow:auto;font-size:11.5px;line-height:1.55;
+  background:rgba(0,0,0,.045);border:1px solid var(--line2);border-radius:8px;
+  padding:10px 12px;margin:8px 0 4px;white-space:pre-wrap;word-break:break-all}
+@media (prefers-color-scheme: dark){
+  .det-pre{background:rgba(255,255,255,.05)}
 }

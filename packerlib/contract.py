@@ -11,6 +11,7 @@ contract 字段，gen_contract_sh() 渲染成 manifest.sh 末尾可 source 的 b
 """
 import hashlib
 import json
+import re
 from pathlib import Path
 
 from .paths import BASE_DIR
@@ -23,6 +24,7 @@ _CONFIG_KEYS = (
     "project", "arch", "services", "ports", "deploy_dir", "docker_data_root",
     "registry_mirrors", "backup", "topology", "proxies", "multihost",
     "replicas", "features", "extra_ports", "db", "java", "cluster",
+    "service_versions", "nginx_extra_confs",
 )
 
 
@@ -50,6 +52,38 @@ def secret_fingerprints(secrets):
     """只留摘要, 用于 diff「密码是否变过」, 不存明文"""
     return {str(k): hashlib.sha256(("mw-contract-v1:" + str(v)).encode("utf-8")).hexdigest()[:16]
             for k, v in sorted((secrets or {}).items())}
+
+
+# 机密类字段名: password/passwd/secret/token(大小写不敏感); 与指纹同源,
+# 「什么算机密」只在 contract 这一个模块定义
+_SECRET_KEY_RE = re.compile(r"pass(word|wd)|secret|token", re.IGNORECASE)
+
+
+def mask_secrets(cfg):
+    """配置快照脱敏: 返回一份可入库/可展示的深拷贝, 机密值统一替换为 ******。
+
+    规则: 顶层 secrets 区(server 密码/中间件密码等)整体打码; 其余位置按键名命中
+    打码(如 servers[].password SSH 密码、cluster 镜像仓库密码、外部库备份密码)。
+    auth: "password" 这类模式标记不是机密, 原样保留。列表/字典容器递归, 只对
+    叶子值打码。供打包记录的 config_json 快照使用(打包记录不落任何明文密码)。
+    """
+
+    def walk(o, zone):
+        if isinstance(o, dict):
+            out = {}
+            for k, v in o.items():
+                in_zone = zone or str(k).strip().lower() == "secrets"
+                hit = bool(_SECRET_KEY_RE.search(str(k)))
+                if isinstance(v, (dict, list)):
+                    out[k] = walk(v, in_zone)
+                else:
+                    out[k] = "******" if (v and (in_zone or hit)) else v
+            return out
+        if isinstance(o, list):
+            return [walk(x, zone) for x in o]
+        return o
+
+    return walk(json.loads(json.dumps(cfg, ensure_ascii=False, default=str)), False)
 
 
 def _file_sha256(path, chunk=4 * 1024 * 1024):

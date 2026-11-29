@@ -6,6 +6,8 @@ Kafka UI 插件 (Kafka 可视化管理, 连接同网络的 kafka 服务)
   warehouse/images/kafka-ui/v0.7.2/amd64.tar
   warehouse/images/kafka-ui/v0.7.2/arm64.tar
 """
+from packerlib.util import svc_image
+
 SERVICE_KEY = "kafka-ui"
 
 META = {
@@ -29,6 +31,8 @@ META = {
         {"key": "KAFKA_UI_PASSWORD", "label": "Kafka UI 登录密码|Kafka UI login password",
          "default": "Ku9#pL3nBv@Wt6yY", "services": ["kafka-ui"], "secret": True},
     ],
+    # 硬依赖: 直连 Kafka bootstrap(kafka:9092 或集群/多机节点), 不选 Kafka 会生成连不上的配置
+    "requires": ["kafka"],
     "note": "需与 Kafka 同选; 自动连接 kafka:9092, 控制台带登录鉴权, 浏览器打开 http://ip:18092",
 }
 
@@ -65,7 +69,7 @@ def compose_block(cfg, ports, ctx):
     networks:
       - app-network""" % {
         "svc": SERVICE_KEY,
-        "image": "%s:%s" % (META["image"], META["tag"]),
+        "image": svc_image(cfg, SERVICE_KEY, META),
         "port": ports["ui"],
         "bootstrap": bootstrap,
         "depends": ("    depends_on:\n      - %s\n" % depends) if depends else "",

@@ -9,9 +9,9 @@
   :root{
     --txt:#1d1d1f; --txt2:#424245; --mut:#6e6e73;
     --line:rgba(29,29,31,.08); --line2:rgba(29,29,31,.15);
-    --acc:#007aff; --acc-h:#0066d6;
+    --acc:#007aff;
     --ok:#34c759; --warn:#c93400; --bad:#ff3b30; --bad-soft:rgba(255,59,48,.09);
-    --glass:rgba(255,255,255,.62); --edge:rgba(255,255,255,.72);
+    --edge:rgba(255,255,255,.72);
     --f-body:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
     --f-mono:"SF Mono",Consolas,"JetBrains Mono","Cascadia Mono","Courier New",monospace;
     --r-lg:18px;
@@ -57,7 +57,6 @@
     box-shadow:var(--sh-1), inset 0 1px 0 rgba(255,255,255,.8);transition:all .2s var(--spring)}
   .tbtn:hover{background:rgba(255,255,255,.88);transform:translateY(-1px);box-shadow:var(--sh-2), inset 0 1px 0 rgba(255,255,255,.9)}
   .tbtn:active{transform:translateY(0) scale(.97)}
-  .tbtn.warn{color:#d70015;border-color:rgba(255,59,48,.4)}
   /* 物料仓库/历史产物 出场动画: 页面加载后依次从右侧滑入 */
   #btnWh,#btnOut{animation:btnin .55s var(--spring) backwards}
   #btnWh{animation-delay:.12s}
@@ -100,23 +99,6 @@
     -webkit-text-fill-color:var(--txt);-webkit-box-shadow:0 0 0 1000px #fff inset;transition:background-color 99999s ease-out}
   input[data-port],input[data-eh],input[data-sec],#deploy_dir,#data_root,#project{font-family:var(--f-mono);font-variant-numeric:tabular-nums}
 
-  /* ---- 套件 ---- */
-  .suite-row{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:11px;margin-bottom:18px}
-  .suite{border:1px solid rgba(255,255,255,.8);border-radius:14px;padding:12px 14px;cursor:pointer;user-select:none;
-    background:rgba(255,255,255,.55);
-    box-shadow:var(--sh-1), inset 0 1px 0 rgba(255,255,255,.7);transition:all .25s var(--spring)}
-  .suite:hover{transform:translateY(-2px);box-shadow:var(--sh-2), inset 0 1px 0 rgba(255,255,255,.85)}
-  .suite.on{border:1px solid transparent;
-    background:linear-gradient(rgba(255,255,255,.85),rgba(255,255,255,.8)) padding-box, var(--grad) border-box;
-    box-shadow:0 4px 14px rgba(0,99,224,.16), inset 0 1px 0 rgba(255,255,255,.9)}
-  .suite .s-head{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600;color:var(--txt)}
-  .suite .s-head .tick{position:static;width:18px;height:18px;border-radius:50%;border:1.5px solid rgba(29,29,31,.18);background:#fff;flex:0 0 auto;transition:all .2s}
-  .suite.on .s-head .tick{background:var(--grad-acc);border-color:transparent;box-shadow:0 1px 4px rgba(0,99,224,.25)}
-  .suite .s-desc{font-size:12px;color:#6e6e73;margin:7px 0 9px;line-height:1.5}
-  .suite .s-members{display:flex;flex-wrap:wrap;gap:6px}
-  .suite .chip{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:#515154;background:rgba(120,120,128,.16);border:1px solid rgba(255,255,255,.7);border-radius:99px;padding:2.5px 9px}
-  .suite .chip img{width:13px;height:13px;object-fit:contain}
-
   /* ---- 中间件卡片 ---- */
   .svc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(206px,1fr));gap:11px}
   #catChips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
@@ -149,6 +131,13 @@
   .avatar .letter{color:#fff;font-weight:700;font-size:14px;width:100%;height:100%;display:flex;align-items:center;justify-content:center}
   .svc b{display:block;font-size:13.5px;font-weight:600;color:var(--txt)}
   .svc .ver{display:block;font-size:11px;color:var(--mut);font-family:var(--f-mono);word-break:break-all;line-height:1.5;margin-top:2px}
+  /* 多版本服务: 卡片上的版本下拉(.ver 复用为 select)。
+     display:block 会被拉伸到与标签文字同宽(如 XXL-Job-Admin 标签很长) -> 用 inline-block 按内容自适应 */
+  .svc select.sver{display:inline-block;width:fit-content;font-size:11px;font-family:var(--f-mono);color:var(--mut);
+    border:1px solid var(--line);border-radius:6px;background:transparent;padding:1px 4px;
+    min-width:72px;max-width:150px;cursor:pointer}
+  .svc select.sver:focus{outline:none;border-color:#007aff}
+  .svc select.sver:hover{color:var(--txt);border-color:#007aff66}
   .svc .foot{display:flex;justify-content:space-between;align-items:center;margin-top:11px;font-size:11.5px;color:var(--mut)}
   .svc .size{background:rgba(0,122,255,.07);border:1px solid rgba(0,122,255,.22);color:#0062cc;border-radius:99px;padding:2px 9px;font-family:var(--f-mono);font-size:11px}
   .svc .tick{position:absolute;top:12px;right:12px;width:18px;height:18px;border-radius:50%;border:1.5px solid rgba(29,29,31,.18);background:#fff;transition:all .2s}
@@ -174,22 +163,18 @@
   .arrow{color:#86868b;text-align:center;font-size:13px}
   .ctn{background:rgba(120,120,128,.14);border:1px solid rgba(255,255,255,.9);color:var(--txt2);border-radius:9px;height:34px;display:flex;align-items:center;justify-content:center;font-size:12.5px;font-family:var(--f-mono);font-variant-numeric:tabular-nums}
   #topoInfraBox .map-row{grid-template-columns:auto 1fr;gap:12px}
-  #topoInfraBox .map-row .ctn{white-space:nowrap;padding:0 12px;min-width:88px;font-family:var(--f-sans)}
+  #topoInfraBox .map-row .ctn{white-space:nowrap;padding:0 12px;min-width:88px;font-family:var(--f-body)}
   #topoInfraBox .map-row [data-cf],#topoInfraBox .map-row [data-cfl],#topoInfraBox .map-row [data-cfb],#topoInfraBox .map-row select{width:100%}
   /* ---- K8s 集群表单(后台表单规范: 右对齐标签140px + 单列录入区, 8px 间距基数, 输入框32px) ---- */
   #topoInfraBox .kform{max-width:780px}
   #topoInfraBox .kform .krow{display:flex;align-items:flex-start;gap:12px;margin-bottom:8px}
   #topoInfraBox .kform .kchips{display:grid;grid-template-columns:repeat(3, max-content);justify-content:start;gap:4px 18px}
-  #topoInfraBox .kform .krow2{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:8px}
-  #topoInfraBox .kform .krow2>label{flex:0 0 120px;text-align:right;line-height:32px;font-size:13px;color:var(--txt2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  #topoInfraBox .kform .krow2 .kfield{min-width:0}
   #topoInfraBox .kform .krow>label{flex:0 0 140px;text-align:right;line-height:32px;font-size:13px;color:var(--txt2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #topoInfraBox .kform .kfield{flex:1;min-width:0}
   #topoInfraBox .kform input[type=text],#topoInfraBox .kform select{width:100%;height:32px;border:1px solid rgba(120,120,128,.28);border-radius:8px;padding:0 10px;font-size:13px;background:#fff;color:var(--txt)}
   #topoInfraBox .kform input[type=text]:focus,#topoInfraBox .kform select:focus,#topoInfraBox .kform textarea:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 2px rgba(0,122,255,.15)}
   #topoInfraBox .kform textarea{width:100%;border:1px solid rgba(120,120,128,.28);border-radius:8px;padding:7px 10px;font-size:12.5px;font-family:var(--f-mono);background:#fff;color:var(--txt);line-height:1.5}
   #topoInfraBox .kform .khint{font-size:12px;color:var(--txt2);margin-top:4px;line-height:1.5}
-  #topoInfraBox .kform .ksec{font-weight:600;font-size:13px;margin:16px 0 8px;padding-top:12px;border-top:1px solid rgba(120,120,128,.15)}
   #topoInfraBox .kroles2{display:grid;grid-template-columns:1fr 1fr;gap:8px 24px;margin-bottom:4px}
   #topoInfraBox .kroles2 .krow{margin-bottom:0}
   #topoInfraBox .kroles2 .krolechks{display:flex;gap:12px;flex-wrap:wrap;align-items:center;min-height:32px}
@@ -601,9 +586,9 @@
     color-scheme:dark;
     --txt:#f2f2f7; --txt2:#d1d1d6; --mut:#98989f;
     --line:rgba(255,255,255,.10); --line2:rgba(255,255,255,.20);
-    --acc:#0a84ff; --acc-h:#3b9bff;
+    --acc:#0a84ff;
     --ok:#30d158; --warn:#ff9f0a; --bad:#ff453a; --bad-soft:rgba(255,69,58,.14);
-    --glass:rgba(30,30,34,.62); --edge:rgba(255,255,255,.10);
+    --edge:rgba(255,255,255,.10);
     --sh-1:0 2px 10px rgba(0,0,0,.32);
     --sh-2:0 6px 22px rgba(0,0,0,.48);
     --sh-3:0 18px 50px rgba(0,0,0,.62);
@@ -682,7 +667,7 @@
   .msg.err{background:rgba(255,69,58,.12);color:#ff9a92;border-color:rgba(255,69,58,.3)}
   .msg.warn{background:rgba(255,159,10,.12);color:#ffc060;border-color:rgba(255,159,10,.3)}
   .strength i{background:rgba(255,255,255,.14)}
-  #javaBox .jdetails,#topoInfraBox details,#topoInfraBox .kform .ksec{border-color:rgba(255,255,255,.12);background:rgba(255,255,255,.04)}
+  #javaBox .jdetails,#topoInfraBox details{border-color:rgba(255,255,255,.12);background:rgba(255,255,255,.04)}
   #topoInfraBox .kform input[type=text],#topoInfraBox .kform select,#topoInfraBox .kform textarea,
   #javaBox .kform input[type=text],#javaBox .kform select{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.16);color:var(--txt)}
   #topoInfraBox .kform .krow>label,#topoInfraBox .kform .krow2>label,
@@ -836,6 +821,36 @@
   #dhPlatforms{max-height:24vh}
   .dh-body{padding-top:12px}
 }
+
+/* ================================================================
+   打包记录 / 配置模板抽屉: 状态徽标 + 两段式删除确认
+   ================================================================ */
+.hst{font-size:10.5px;border-radius:99px;padding:1px 8px;white-space:nowrap;font-family:var(--f-mono)}
+.hst.ok{background:rgba(52,199,89,.15);color:#248a3d}
+.hst.bad{background:rgba(255,59,48,.15);color:#d70015}
+.hst.run{background:rgba(0,122,255,.12);color:#0064d1}
+.mini.arm{background:rgba(255,59,48,.12);color:#d70015;border-color:rgba(255,69,58,.35)}
+.dw .fbar input[type="text"]{border:1px solid var(--line2);border-radius:8px;padding:5px 10px;
+  font-size:12px;color:var(--txt);background:rgba(255,255,255,.6);min-width:0}
+.dw .fbar input[type="text"]:focus{outline:none;border-color:var(--acc);
+  box-shadow:0 0 0 3px rgba(0,122,255,.18)}
+@media (prefers-color-scheme: dark){
+  .hst.ok{background:rgba(48,209,88,.16);color:#7ee09a}
+  .hst.bad{background:rgba(255,69,58,.18);color:#ff9a92}
+  .hst.run{background:rgba(10,132,255,.16);color:#6cb6ff}
+  .mini.arm{background:rgba(255,69,58,.2);color:#ff9a92;border-color:rgba(255,69,58,.45)}
+  .dw .fbar input[type="text"]{background:rgba(255,255,255,.08);border-color:var(--line2);color:var(--txt)}
+}
+
+/* ================================================================
+   打包详情抽屉: 脱敏配置快照 + 物料清单
+   ================================================================ */
+.det-pre{max-height:260px;overflow:auto;font-size:11.5px;line-height:1.55;
+  background:rgba(0,0,0,.045);border:1px solid var(--line2);border-radius:8px;
+  padding:10px 12px;margin:8px 0 4px;white-space:pre-wrap;word-break:break-all}
+@media (prefers-color-scheme: dark){
+  .det-pre{background:rgba(255,255,255,.05)}
+}
 </style>
 </head>
 <body>
@@ -853,6 +868,7 @@
       <button class="tbtn" id="btnLang" title="切换语言 / Switch language">EN</button>
       <button class="tbtn" id="btnExport">保存配置</button>
       <button class="tbtn" id="btnImport">导入配置</button>
+      <button class="tbtn" id="btnTpl" data-i18n="btnTpl">配置模板</button>
       <button class="tbtn" id="btnWh">物料仓库<b class="wbadge" id="badgeWh"></b></button>
       <button class="tbtn" id="btnOut">历史产物</button>
       <input type="file" id="importFile" accept=".json" class="hidden">
@@ -904,12 +920,59 @@
     <div class="dw-wrap hidden" id="dw-out">
       <div class="dw-mask" data-dwclose></div>
       <aside class="dw">
-        <div class="dw-head"><b>历史产物</b><span class="hint">dist/ 目录 · 传输后可用 .sha256 校验完整性</span>
+        <div class="dw-head"><b>历史产物</b><span class="hint" data-i18n="histHint">打包记录入库保存 · 传输后可用 .sha256 校验完整性</span>
+          <button class="mini" id="btnOpenDist" data-i18n="btnOpenDist">打开目录</button>
           <button class="dw-x" data-dwclose title="关闭 (Esc)">×</button></div>
         <div class="dw-body">
+          <div class="fbar">
+            <div class="fgroup" id="histStatus">
+              <button data-s="" class="on" data-i18n="histAll">全部</button>
+              <button data-s="success" data-i18n="histOk">成功</button>
+              <button data-s="failed" data-i18n="histFail">失败</button>
+              <button data-s="running" data-i18n="histRun">进行中</button>
+            </div>
+            <input type="text" id="histQ" data-i18n-ph="histQPh" placeholder="按产物名/项目名搜索" style="flex:1;min-width:140px">
+            <button class="mini" id="btnHistRefresh" data-i18n="histRefresh">刷新</button>
+          </div>
           <table>
-            <thead><tr><th>文件</th><th>大小</th><th>生成时间</th><th>SHA256</th></tr></thead>
-            <tbody id="outBody"><tr><td colspan="4" class="hint">暂无产物</td></tr></tbody>
+            <thead><tr><th data-i18n="histColBundle">产物</th><th data-i18n="histColArch">架构</th><th data-i18n="histColStatus">状态</th><th data-i18n="histColSize">体积</th><th data-i18n="histColDur">耗时</th><th data-i18n="histColTime">生成时间</th><th>SHA256</th><th></th></tr></thead>
+            <tbody id="outBody"><tr><td colspan="8" class="hint">暂无产物</td></tr></tbody>
+          </table>
+        </div>
+      </aside>
+    </div>
+
+    <div class="dw-wrap hidden" id="dw-tpl">
+      <div class="dw-mask" data-dwclose></div>
+      <aside class="dw">
+        <div class="dw-head"><b data-i18n="tplTitle">配置模板</b><span class="hint" data-i18n="tplHint">整套配置入库保存, 换机或复用交付方案时一键载入(含服务密码, 与导出配置同口径)</span>
+          <button class="dw-x" data-dwclose title="关闭 (Esc)">×</button></div>
+        <div class="dw-body">
+          <div class="fbar">
+            <input type="text" id="tplName" data-i18n-ph="tplNamePh" placeholder="模板名称, 如: 门户生产环境" style="flex:1;min-width:160px">
+            <input type="text" id="tplRemark" data-i18n-ph="tplRemarkPh" placeholder="备注(可选)" style="flex:1;min-width:160px">
+            <button class="mini" id="btnTplSave" data-i18n="tplSave">保存当前配置</button>
+          </div>
+          <table>
+            <thead><tr><th style="width:22%" data-i18n="tplColName">名称</th><th style="width:32%" data-i18n="tplColRemark">备注</th><th data-i18n="tplColTime">更新时间</th><th style="width:180px" data-i18n="tplColOps">操作</th></tr></thead>
+            <tbody id="tplBody"><tr><td colspan="4" class="hint">暂无模板</td></tr></tbody>
+          </table>
+        </div>
+      </aside>
+    </div>
+
+    <div class="dw-wrap hidden" id="dw-detail">
+      <div class="dw-mask" data-dwclose></div>
+      <aside class="dw">
+        <div class="dw-head"><b data-i18n="detTitle">打包详情</b><span class="hint mono" id="detMeta"></span>
+          <button class="dw-x" data-dwclose title="关闭 (Esc)">×</button></div>
+        <div class="dw-body">
+          <b data-i18n="detCfgTitle">配置快照(密码已脱敏)</b>
+          <pre id="detCfg" class="mono det-pre"></pre>
+          <b style="display:block;margin-top:12px" data-i18n="detMatTitle">物料清单</b>
+          <table>
+            <thead><tr><th style="width:14%" data-i18n="detColSvc">归属</th><th style="width:26%" data-i18n="detColRef">版本/镜像</th><th data-i18n="detColFile">物料文件</th><th style="width:90px" data-i18n="detColSize">体积</th></tr></thead>
+            <tbody id="detBody"><tr><td colspan="4" class="hint">无物料快照</td></tr></tbody>
           </table>
         </div>
       </aside>
@@ -989,6 +1052,11 @@
         <div class="body" id="proxyBox" aria-live="polite"></div>
       </div>
 
+      <div class="card" id="sec-nginx-conf" style="display:none">
+        <h2><span class="num">3</span>NGINX 子配置 <span class="hint">新增自定义配置文件, 直接粘贴 nginx 配置片段, 随包部署自动生效</span></h2>
+        <div class="body" id="nginxConfBox" aria-live="polite"></div>
+      </div>
+
       </div>
 
       <div class="wstep" data-step="4" tabindex="-1">
@@ -1064,6 +1132,7 @@
     <div class="mrow" id="mStat"></div>
     <div class="mbtns">
       <button class="btn red" id="mCancel">取消打包</button>
+      <button class="btn ghost hidden" id="mOpen" data-i18n="btnOpenDist">打开本地目录</button>
       <button class="btn hidden" id="mClose">完成</button>
     </div>
   </div>
@@ -1099,7 +1168,8 @@
 <script>
 let CATALOG = null;
 const selected = new Set();
-const state = { ports: {}, secrets: {}, db: {}, extra: {}, backup: null, proxies: [], topology: { mysql8: 'single', mysql57: 'single', redis: 'single', kafka: 'single' }, svcFilter: 'all',
+const state = { ports: {}, secrets: {}, db: {}, extra: {}, backup: null, proxies: [], nginxConfs: [], topology: { mysql8: 'single', mysql57: 'single', redis: 'single', kafka: 'single' }, svcFilter: 'all',
+  service_versions: {},
   servers: [],
   java: { enabled: false, versions: ['17'], default: '17', install_dir: '/data/java', targets: ['local'] },
   cluster: { enabled: false, kube_version: '', mode: 'cache', cni_type: 'calico', proxy_mode: 'iptables',
@@ -1122,6 +1192,8 @@ let curTab = "compose";
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+/* 深拷贝: structuredClone 比 JSON 往返快数倍且支持更多类型, 旧浏览器回落 JSON */
+const deepClone = obj => (typeof structuredClone === 'function' ? structuredClone(obj) : JSON.parse(JSON.stringify(obj)));
 const FALLBACK_COLORS = { nginx:"#009639", mysql57:"#00758f", mysql8:"#00758f", redis:"#d82c20", nacos:"#1b6dc1", xxljob:"#7c3aed", minio:"#c72e49" };
 /* ================= i18n 中英切换 ================= */
 const LANG_KEY = 'packer-lang';
@@ -1543,6 +1615,49 @@ const I18N = {
   dhSkip:'跳过并继续|Skip and continue', dhClose:'关闭|Close',
   dhReady:'Docker 已就绪, 继续打包|Docker is ready, continuing',
   dhStillMissing:'Docker 仍未就绪|Docker is still not ready',
+  btnOpenDist:'打开本地目录|Open folder',
+  openDistDone:'已在文件管理器中打开 dist 目录|dist/ opened in your file manager',
+  openDistFail:'打开目录失败|Failed to open folder',
+  nginxConfHint:'新增子配置文件并粘贴 nginx 配置片段, 打包时写入 nginx/conf/<名称>.conf, 容器内挂载为 /etc/nginx/conf.d/<名称>.conf, 由主配置 include 后立即生效; 片段处于 http 上下文(server / upstream / location 等), stream/mail 块不适用; 服务器上手工改过的文件重新部署时不会被覆盖。|Add config files and paste nginx snippets; each lands in nginx/conf/<name>.conf (mounted as /etc/nginx/conf.d/<name>.conf) and is included at startup. Snippets live in the http context (server / upstream / location etc.); stream/mail blocks are not applicable. Hand-edited files on the server are preserved on redeploy.',
+  nginxConfAdd:'新增子配置|Add sub-config',
+  nginxConfNamePh:'名称(英文/数字/._-), 如 myapp|name (letters/digits/._-), e.g. myapp',
+  nginxConfContentPh:'直接粘贴 nginx 配置片段, 如:\nserver {\n    listen 9000;\n    location /api/ {\n        proxy_pass http://nacos:8848;\n    }\n}\n|Paste an nginx snippet, e.g.:\nserver {\n    listen 9000;\n    location /api/ {\n        proxy_pass http://nacos:8848;\n    }\n}',
+  nginxConfDel:'删除子配置|Delete config',
+  btnTpl:'配置模板|Templates',
+  tplTitle:'配置模板|Config templates',
+  tplHint:'整套配置入库保存, 换机或复用交付方案时一键载入(含服务密码, 与导出配置同口径)|Saved configs live in the local database; load them on this or another machine (passwords included, same as config export)',
+  tplNamePh:'模板名称, 如: 门户生产环境|template name, e.g. portal-prod',
+  tplRemarkPh:'备注(可选)|remark (optional)',
+  tplSave:'保存当前配置|Save current config',
+  tplColName:'名称|Name', tplColRemark:'备注|Remark',
+  tplColTime:'更新时间|Updated', tplColOps:'操作|Actions',
+  tplEmpty:'暂无模板|No templates yet',
+  tplNeedName:'请填写模板名称|Template name is required',
+  tplSaved:'模板已保存|Template saved',
+  tplLoad:'载入|Load', tplDelete:'删除|Delete',
+  tplLoaded:'已载入模板, 配置已回填|Template applied',
+  tplLoadFail:'模板载入失败|Failed to load template',
+  tplDeleted:'模板已删除|Template deleted',
+  tplDeleteArm:'确认删除?|Confirm delete?',
+  histHint:'打包记录入库保存 · 传输后可用 .sha256 校验完整性|Pack history is stored in the local database · verify with .sha256 after transfer',
+  histAll:'全部|All', histOk:'成功|OK', histFail:'失败|Failed', histRun:'进行中|Running',
+  histQPh:'按产物名/项目名搜索|search by name/project',
+  histRefresh:'刷新|Refresh',
+  histColBundle:'产物|Bundle', histColArch:'架构|Arch', histColStatus:'状态|Status',
+  histColSize:'体积|Size', histColDur:'耗时|Duration', histColTime:'生成时间|Created',
+  histEmpty:'暂无产物|No bundles yet',
+  histDel:'删除|Delete', histDelArm:'确认删除?|Confirm delete?',
+  histDeleted:'记录已删除|Record deleted',
+  histStOk:'打包成功|success', histStFail:'打包失败|failed', histStRun:'正在打包|running',
+  histDetail:'详情|Detail',
+  detTitle:'打包详情|Pack details',
+  detCfgTitle:'配置快照(密码已脱敏)|Config snapshot (secrets masked)',
+  detCfgEmpty:'此记录未存配置快照(旧版本记录或快照超限)|No config snapshot for this record',
+  detMatTitle:'物料清单|Materials',
+  detColSvc:'归属|Owner', detColRef:'版本/镜像|Version/Image',
+  detColFile:'物料文件|File', detColSize:'体积|Size',
+  detMatEmpty:'无物料快照(历史文件或快照写入失败)|No material snapshot',
+  detFail:'详情读取失败|Failed to load details',
 };
 function t(key, vars){
   let v = I18N[key];
@@ -1563,6 +1678,11 @@ function applyStaticI18n(root){
   scope.querySelectorAll('[data-i18n]').forEach(el => {
     const key = el.getAttribute('data-i18n');
     if (key) el.textContent = t(key);
+  });
+  // 输入框占位符(历史/模板抽屉): data-i18n-ph 与 data-i18n 同源词条
+  scope.querySelectorAll('[data-i18n-ph]').forEach(el => {
+    const key = el.getAttribute('data-i18n-ph');
+    if (key) el.setAttribute('placeholder', t(key));
   });
 }
 const EN_KEYS = Object.keys(EN_DICT).sort((a, b) => b.length - a.length);
@@ -1799,6 +1919,19 @@ async function init(){
   $('#btnPreview').onclick = () => { gotoStep(5); doPreview(); };
   $('#btnWh').onclick = () => openDrawer('wh');
   $('#btnOut').onclick = () => { openDrawer('out'); loadBundles(); };
+  // 配置模板抽屉: 列表/保存/状态筛选/搜索(防抖)
+  $('#btnTpl').onclick = () => { openDrawer('tpl'); loadTemplates(); };
+  $('#btnTplSave').onclick = saveTemplate;
+  $$('#histStatus button').forEach(b => b.onclick = () => {
+    histFilter.status = b.dataset.s;
+    $$('#histStatus button').forEach(x => x.classList.toggle('on', x === b));
+    loadBundles();
+  });
+  $('#btnHistRefresh').onclick = loadBundles;
+  $('#histQ').addEventListener('input', () => {
+    clearTimeout(histQTimer);
+    histQTimer = setTimeout(loadBundles, 300);
+  });
   $$('[data-dwclose]').forEach(el => el.onclick = () => closeDrawers());
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawers(); });
   $$('#wizSteps .wtab').forEach(b => b.onclick = () => gotoView(b.dataset.v));
@@ -1819,13 +1952,13 @@ async function init(){
     const badge = e.target.closest('.wbadge.stepstat[data-rd-step]');
     if (!badge) return;
     const kinds = readinessKindsOfStep(badge.dataset.rdStep);
-    if (kinds.length) showReadinessPanel(kinds, collectReadiness());
+    if (kinds.length) showReadinessPanel(kinds, collectReadiness(), badge.dataset.rdStep);
   });
   // 输入后节流刷新就绪度(端口/密码/数据库等直接改 input 时不触发 renderDynamic)
   let rdTimer = 0;
   document.addEventListener('input', () => {
     clearTimeout(rdTimer);
-    rdTimer = setTimeout(() => refreshReadiness(), 120);
+    rdTimer = setTimeout(() => refreshReadiness(), 200);
   });
   // 预览代码块: 服务分组折叠 / 展开 + 键盘可达
   const preEl = $('#previewPre');
@@ -1844,8 +1977,17 @@ async function init(){
   window.addEventListener('scroll', () => {
     if (!anchorTick) anchorTick = requestAnimationFrame(() => { anchorTick = 0; refreshAnchors(); });
   }, { passive: true });
+  // resize 后页签绝对位置变化, 失效 movePill 的签名缓存
+  window.addEventListener('resize', () => { _pillSig = ''; movePill(curStep); }, { passive: true });
   $('#mCancel').onclick = async () => { try{ await api('/api/cancel', {}); }catch(e){} toast('已请求取消'); };
   $('#mClose').onclick = () => { $('#modal').classList.add('hidden'); loadBundles(); };
+  // 打开本地目录: 打包完成后 / 历史产物抽屉里唤起系统文件管理器直达 dist/(后端只允许打开 dist 内路径)
+  const openDist = async () => {
+    try { await api('/api/open_folder', {}); toast(t('openDistDone')); }
+    catch(e){ toast(t('openDistFail') + ': ' + trMsg(e.message)); }
+  };
+  $('#mOpen').onclick = openDist;
+  $('#btnOpenDist').onclick = openDist;
   // 中英切换: 记忆选择后整页重载(状态已在 localStorage 持久化)
   const bl = $('#btnLang');
   if (LANG === 'en'){ bl.textContent = '中文'; document.documentElement.lang = 'en'; }
@@ -1867,21 +2009,37 @@ function isClusterForm(k){ return k === 'kafka' && (state.topology.kafka || 'sin
 function svcTag(k){
   const m = CATALOG.services[k]; if (!m) return '';
   if (isClusterForm(k) && m.cluster) return m.cluster.tag;
-  return m.tag;
+  return state.service_versions[k] || m.tag;
 }
 function svcSize(k){
   const arch = $('#arch').value;
   if (isClusterForm(k) && CATALOG.sizes.cluster && CATALOG.sizes.cluster[k])
     return CATALOG.sizes.cluster[k][arch] || 0;
+  // 多版本服务: 按所选版本取体积, 缺回落默认版本
+  const chosen = state.service_versions[k];
+  const m = CATALOG.services[k] || {};
+  if (chosen && m.versions && m.versions[chosen] && CATALOG.sizes.images_ver &&
+      CATALOG.sizes.images_ver[k] && CATALOG.sizes.images_ver[k][chosen])
+    return CATALOG.sizes.images_ver[k][chosen][arch] || 0;
   return (CATALOG.sizes.images[k] || {})[arch] || 0;
 }
 
 function svcCardHtml(key, meta){
   const size = svcSize(key);
+  // 多版本服务: 版本号直接做成下拉(切换即改打包镜像); 单版本仍是纯文本。
+  // 下拉放 foot 行而不是 label 下方: 放头部会把"卡片正中"盖住(select 需 stopPropagation
+  // 防误触勾选), 用户点卡片中部会点进下拉而不是勾选; 底部与体积/架构徽章同行不挡主点击区
+  const versions = Object.keys(meta.versions || {});
+  const isMulti = versions.length > 1;
+  const verHtml = isMulti
+    ? '<select class="ver sver" data-sver="'+key+'" aria-label="版本选择">'+
+      versions.map(v => '<option value="'+esc(v)+'"'+(v===svcTag(key)?' selected':'')+'>'+esc(v)+'</option>').join('')+
+      '</select>'
+    : '<span class="ver">'+esc(svcTag(key))+'</span>';
   return '<span class="tick"></span>'+
     '<div class="head">'+avatarHtml(key)+
-    '<div><b>'+esc(trLabel(meta.label))+'</b><span class="ver">'+esc(svcTag(key))+'</span></div></div>'+
-    '<div class="foot"><span class="size">'+($('#arch').value==='amd64'?'x86':'ARM')+' '+fmtGB(size)+'</span>'+
+    '<div><b>'+esc(trLabel(meta.label))+'</b>'+(isMulti ? '' : verHtml)+'</div></div>'+
+    '<div class="foot">'+(isMulti ? verHtml : '')+'<span class="size">'+($('#arch').value==='amd64'?'x86':'ARM')+' '+fmtGB(size)+'</span>'+
     '<span>'+((meta.supported_arch||[]).length>1?'双架构':'仅 x86')+(meta.is_plugin?' · 插件':'')+'</span></div>'+
     '<div class="warnline">'+esc(meta.warn || '')+'</div>';
 }
@@ -1922,9 +2080,22 @@ function renderSvcGrid(){
         svcCardHtml(k, m)+'</div>').join('')+'</div>';
     wrap.appendChild(sec);
   }
-  wrap.querySelectorAll('.svc').forEach(d => d.onclick = () => toggleSvc(d.dataset.key));
+  wrap.querySelectorAll('.svc').forEach(d => d.onclick = e => {
+    if (e.target.closest('select, input, button')) return;   // 交互控件自身处理, 不算卡片勾选
+    toggleSvc(d.dataset.key);
+  });
+  // 版本下拉: 阻断冒泡避免误触卡片勾选; 切换记住选择(config.service_versions)
+  wrap.querySelectorAll('select[data-sver]').forEach(sel => {
+    sel.onclick = e => e.stopPropagation();
+    sel.onchange = e => {
+      e.stopPropagation();
+      state.service_versions[sel.dataset.sver] = sel.value;
+      saveLocal();
+      renderSvcGridSync();   // 卡片体积徽章按所选版本刷新
+    };
+    sel.oninput = e => e.stopPropagation();
+  });
   renderSuites();
-  updateSvcWarn();
   renderTopology();
   renderPool();
   renderInfraTopology();
@@ -1973,12 +2144,19 @@ function renderSvcGridSync(){
     d.classList.toggle('dis', k==='mysql57' && $('#arch').value==='arm64');
     const size = svcSize(k);
     d.querySelector('.size').textContent = ($('#arch').value==='amd64'?'x86':'ARM') + ' ' + fmtGB(size);
-    const verEl = d.querySelector('.ver');
+    const verEl = d.querySelector('span.ver');
     if (verEl) verEl.textContent = svcTag(k);
+    // 多版本卡片: 把下拉选中值同步回 state(svcTag)。select 的 option "自持"只在用户经下拉
+    // 切换时成立; applyConfig(导入配置/启动时恢复本地配置)只走 sync 不重画卡片, 不同步的话
+    // 下拉显示旧版本、state 已是新版本, 就绪度按 state 报缺料 -> 显示与报错对不上
+    const sel = d.querySelector('select[data-sver]');
+    const want = svcTag(k);
+    if (sel && want && sel.value !== want && sel.querySelector('option[value="' + want + '"]'))
+      sel.value = want;
   });
   renderSvcChips();
   renderSuites();
-  updateSvcWarn(); renderDynamic();
+  renderDynamic();
 }
 
 /* Kubernetes 官方舵轮(简化矢量), 避免 emoji 字形在各平台被挤压变形 */
@@ -2107,7 +2285,7 @@ function renderJavaCard(){
 function bindJavaEvents(box){
   // ---- 事件: Java 运行时(区块在 sec-basic 卡片, 但依赖服务器池状态, 随 renderPool 联动重渲染) ----
   box.querySelectorAll('[data-jen]').forEach(c => c.onchange = () => {
-    state.java.enabled = c.checked; saveLocal(); renderPool();
+    state.java.enabled = c.checked; saveLocal(); withFocus(renderPool);
   });
   box.querySelectorAll('[data-jv]').forEach(c => c.onchange = () => {
     const v = String(c.dataset.jv);
@@ -2117,7 +2295,7 @@ function bindJavaEvents(box){
     state.java.versions.sort((a,b) => jmajorsOrder().indexOf(a) - jmajorsOrder().indexOf(b));
     if (!state.java.versions.includes(state.java.default))
       state.java.default = state.java.versions[state.java.versions.length - 1];
-    saveLocal(); renderPool();
+    saveLocal(); withFocus(renderPool);
   });
   box.querySelectorAll('[data-jd]').forEach(s => s.onchange = () => { state.java.default = s.value; saveLocal(); });
   box.querySelectorAll('[data-jdir]').forEach(i => i.oninput = () => { state.java.install_dir = i.value.trim(); saveLocal(); });
@@ -2499,7 +2677,7 @@ function bindInfraEvents(box){
     const picked = [...box.querySelectorAll('input[data-crole-chk="'+i+'"]:checked')].map(x => x.dataset.rv);
     if (picked.length) state.cluster.roles[i] = picked.join(',');
     else delete state.cluster.roles[i];
-    saveLocal(); renderInfraTopology();   // 控制面数量变化联动 HA 行显隐
+    saveLocal(); withFocus(renderInfraTopology);   // 控制面数量变化联动 HA 行显隐
   });
 }
 
@@ -2694,7 +2872,6 @@ function renderTopology(){
     toast(c.checked ? ('已启用 '+nm+' 主从的读写分离 (独立 ProxySQL 实例, 镜像需补料: proxysql/proxysql 2.6.6)') : ('已关闭 '+nm+' 主从的读写分离'));
   });
 }
-function updateSvcWarn(){}
 /* 读写分离只对"已勾选 + 主从形态"的 MySQL 生效; 失去前提时清掉开关和端口, 避免配置残留 */
 function pxApplicable(s){
   return selected.has(s) && (state.topology[s] || 'single') === 'master-slave';
@@ -2733,10 +2910,16 @@ function onArchChange(){
 /* ================= 动态渲染 ================= */
 /* ---- 五步向导引擎 (低频视图同导航) ---- */
 let curStep = 1;
+/* 页签位置签名: 徽标文本未变且未 resize 时跳过 offsetLeft/Width 读取(强制同步布局,
+   每次按键的就绪度刷新都会走到这里)与样式写入(会使布局失效) */
+let _pillSig = '';
 function movePill(v){
   const tab = document.querySelector('#wizSteps .wtab[data-v="'+v+'"]');
   const pill = document.getElementById('wizPill');
   if (!tab || !pill) return;
+  const sig = v + '|' + Array.prototype.map.call(document.querySelectorAll('.wbadge.stepstat'), b => b.textContent).join(',');
+  if (sig === _pillSig) return;
+  _pillSig = sig;
   pill.style.left = tab.offsetLeft + 'px';
   pill.style.width = tab.offsetWidth + 'px';
 }
@@ -2810,12 +2993,13 @@ function renderDynamic(){
   const has = svcs.length > 0;
   $('#sec-port').style.display = has ? '' : 'none';
   $('#sec-proxy').style.display = has && selected.has('nginx') ? '' : 'none';
+  $('#sec-nginx-conf').style.display = has && selected.has('nginx') ? '' : 'none';
   const hasSecret = CATALOG.secrets.some(it => it.services.some(s => selected.has(s)));
   $('#sec-pwd').style.display  = has && hasSecret ? '' : 'none';
   $('#sec-db').style.display   = has && svcs.some(s => s==='nacos'||s==='xxljob') ? '' : 'none';
-  $('#sec-backup').style.display = has && svcs.some(s => ['mysql57','mysql8','postgres','mongodb'].includes(s)) ? '' : 'none';
+  $('#sec-backup').style.display = has && svcs.some(s => ['mysql57','mysql8','postgres','mongodb','mysql_client'].includes(s)) ? '' : 'none';
   const vis = id => { const el = document.getElementById(id); return el && el.style.display !== 'none'; };
-  $('#step3Empty').style.display = (vis('sec-port') || vis('sec-proxy')) ? 'none' : '';
+  $('#step3Empty').style.display = (vis('sec-port') || vis('sec-proxy') || vis('sec-nginx-conf')) ? 'none' : '';
   $('#step4Empty').style.display = (vis('sec-pwd') || vis('sec-db') || vis('sec-backup')) ? 'none' : '';
   renumberSections();
   refreshStep5Empty();
@@ -2845,7 +3029,6 @@ function renderDynamic(){
     if (s === 'kafka' && kMulti){
       portDefs = portDefs.slice();
       const hint = '<div class="hint" style="margin:4px 0 2px">同一组端口应用到所有 Kafka 节点 (每台独立机器不冲突); 节点分配在「选择中间件」中维护</div>';
-      pb.insertAdjacentHTML('beforeend', '');
       var _kh = hint;   // 注入到 grp 标题后(见下方 html 拼接)
     } else { var _kh = ''; }
     if ((s === 'mysql8' || s === 'mysql57') && (mhOn(s) || state.topology[s] === 'master-slave')){
@@ -2876,7 +3059,7 @@ function renderDynamic(){
       if (!(p.key in state.ports)) state.ports[p.key] = p.default;
       html += '<div class="map-row">'+
         '<span class="mlabel" title="'+esc(trLabel(p.label))+'">'+esc(trLabel(p.label))+'</span>'+
-        '<input type="text" data-port="'+p.key+'" value="'+state.ports[p.key]+'">'+
+        '<input type="text" data-port="'+p.key+'" value="'+esc(state.ports[p.key])+'">'+
         '<span class="arrow">→</span>'+
         '<span class="ctn" title="容器内端口">'+(p.container != null ? p.container : '?')+'</span></div>';
     }
@@ -2906,7 +3089,7 @@ function renderDynamic(){
       if (!(p.key in state.ports)) state.ports[p.key] = p.default;
       ph += '<div class="map-row">'+
         '<span class="mlabel" title="'+esc(trLabel(p.label))+'">'+esc(trLabel(p.label))+'</span>'+
-        '<input type="text" data-port="'+p.key+'" value="'+state.ports[p.key]+'">'+
+        '<input type="text" data-port="'+p.key+'" value="'+esc(state.ports[p.key])+'">'+
         '<span class="arrow">→</span>'+
         '<span class="ctn">'+p.container+'</span></div>';
     }
@@ -2933,6 +3116,7 @@ function renderDynamic(){
 
   renderPwds();
   renderProxy();
+  renderNginxConfs();
   renderDb();
   renderBackup();
   // 徽标/就绪度放在 renderDb 之后: state.db 在 renderDb 里才初始化, 先算会误报"待配置"。
@@ -3051,7 +3235,7 @@ function renderProxy(){
     state.proxies.splice(+b.dataset.pxdel, 1); saveLocal(); renderProxy();
   });
   box.querySelectorAll('input[name^=pxm]').forEach(r => r.onchange = () => {
-    state.proxies[+r.name.slice(4)].mode = r.value; saveLocal(); renderProxy();
+    state.proxies[+r.name.slice(4)].mode = r.value; saveLocal(); withFocus(renderProxy);
   });
   box.querySelectorAll('[data-pxf]').forEach(n => {
     const [i, f] = n.dataset.pxf.split(':');
@@ -3074,7 +3258,7 @@ function renderProxy(){
       }
       if (f === 'api_prefix' || f === 'strip') pxExample(+i);
       saveLocal();
-      if (f === 'realip' || f === 'ssl') renderProxy();   // 子面板按需出现
+      if (f === 'realip' || f === 'ssl') withFocus(renderProxy);   // 子面板按需出现
     };
   });
   // 证书文件读取(文本 PEM, 存进配置随包分发)
@@ -3102,10 +3286,46 @@ function pxSslStatus(p){
   return '已加载: ' + c + ' · ' + k;
 }
 
+/* ---- NGINX 子配置(自定义 conf.d 片段, 每段一个文件直接粘贴) ---- */
+function renderNginxConfs(){
+  const box = $('#nginxConfBox');
+  if (!box) return;
+  if (!selected.has('nginx')){ box.innerHTML = ''; return; }
+  const rows = state.nginxConfs = state.nginxConfs || [];
+  let html = '';
+  rows.forEach((r, i) => {
+    html += '<div class="dbbox" data-nxc="'+i+'">'+
+      '<div class="dbhead"><span class="hint mono" style="white-space:nowrap">/etc/nginx/conf.d/</span>'+
+      '<input type="text" style="max-width:220px" placeholder="'+esc(t('nginxConfNamePh'))+'" data-nxf="'+i+':name" value="'+esc(r.name)+'">'+
+      '<span class="hint mono">.conf</span><span style="flex:1"></span>'+
+      '<button type="button" class="delrow" style="width:32px;height:32px;flex:none" title="'+esc(t('nginxConfDel'))+'" data-nxdel="'+i+'">×</button>'+
+      '</div>'+
+      '<textarea rows="9" spellcheck="false" style="width:100%;margin-top:10px" placeholder="'+esc(t('nginxConfContentPh'))+'" data-nxf="'+i+':content">'+esc(r.content)+'</textarea>'+
+      '</div>';
+  });
+  html += '<button type="button" class="addport wide" data-nxadd>+ ' + esc(t('nginxConfAdd')) + '</button>';
+  html += '<div class="hint" style="margin-top:10px">'+esc(t('nginxConfHint'))+'</div>';
+  box.innerHTML = html;
+  box.querySelectorAll('[data-nxadd]').forEach(b => b.onclick = () => {
+    state.nginxConfs.push({name: '', content: ''}); saveLocal(); renderNginxConfs();
+    const inputs = box.querySelectorAll('[data-nxf$=":name"]');
+    if (inputs.length){ const last = inputs[inputs.length-1]; last.focus(); }
+  });
+  box.querySelectorAll('[data-nxdel]').forEach(b => b.onclick = () => {
+    state.nginxConfs.splice(+b.dataset.nxdel, 1); saveLocal(); renderNginxConfs();
+  });
+  box.querySelectorAll('[data-nxf]').forEach(n => {
+    const [i, f] = n.dataset.nxf.split(':');
+    n.oninput = () => { state.nginxConfs[+i][f] = n.value; saveLocal(); };
+  });
+}
+
 /* ---- 数据库备份策略(每种数据库独立 开关/星期/时间/保留份数) ---- */
 const BK_ENGINES = {
   mysql: { name: 'MySQL', svcs: ['mysql57', 'mysql8'],
            hint: 'MySQL: mysqldump --single-transaction, 排除系统库, 每库一个 .sql.gz|MySQL: mysqldump --single-transaction, system DBs excluded, one .sql.gz per DB' },
+  mysql_ext: { name: '外部 MySQL|External MySQL', svcs: ['mysql_client'],
+           hint: '外部 MySQL: 经 mysql_client 容器远程 mysqldump 备份外部实例, 按库导出, 连接信息随 backup.conf 落盘(600)|External MySQL: remote mysqldump of an external instance via the mysql_client container, one file per DB; connection info stored in backup.conf (mode 600)' },
   pg:    { name: 'PostgreSQL', svcs: ['postgres'],
            hint: 'PostgreSQL: pg_dump 按库导出, 每库一个 .sql.gz|PostgreSQL: pg_dump, one .sql.gz per DB' },
   mongo: { name: 'MongoDB', svcs: ['mongodb'],
@@ -3121,12 +3341,22 @@ function normBackup(sb){
   const engines = {};
   for (const k of Object.keys(BK_ENGINES)){
     const e = src[k] || {};
+    // mysql_ext 是明确的开关且依赖连接信息, 默认必须关(也不随旧版单一计划迁移启用),
+    // 否则全新页面会因空密码被打包校验阻断
+    const defOn = k === 'mysql_ext' ? false : true;
     engines[k] = {
-      enabled: e.enabled != null ? !!e.enabled : (leg ? leg.enabled : true),
+      enabled: e.enabled != null ? !!e.enabled : (leg && k !== 'mysql_ext' ? leg.enabled : defOn),
       days: Array.isArray(e.days) ? e.days.map(Number) : (leg ? leg.days.slice() : [1,2,3,4,5,6,7]),
       hour: e.hour != null ? +e.hour : (leg ? leg.hour : 3),
       keep: e.keep || (leg ? leg.keep : 7)
     };
+    if (k === 'mysql_ext'){
+      // 外部库连接信息: 引擎级字段, 随 backup.conf 落盘
+      engines[k].host = e.host || '127.0.0.1';
+      engines[k].port = e.port || 3306;
+      engines[k].user = e.user || 'root';
+      engines[k].password = e.password || '';
+    }
   }
   return { dir: b.dir || '/data/backup/db', engines: engines };
 }
@@ -3141,9 +3371,17 @@ function renderBackup(){
     '<div class="hint" style="margin-top:4px">'+trLabel('备份根目录, 每种数据库各自存子目录|Backup root; each DB engine stores its own sub-directory')+'</div></div></div>';
   for (const k of active){
     const e = b.engines[k];
-    html += '<div class="dbbox" style="margin-top:13px"><div class="dbhead"><b>'+BK_ENGINES[k].name+'</b>'+
+    html += '<div class="dbbox" style="margin-top:13px"><div class="dbhead"><b>'+trLabel(BK_ENGINES[k].name)+'</b>'+
       '<label style="font-weight:500;cursor:pointer;margin-left:auto"><input type="checkbox" data-bken="'+k+'" '+(e.enabled?'checked':'')+'> '+trLabel('启用该库备份|Enable backup')+'</label></div>'+
       '<div data-bkdet="'+k+'" style="margin-top:10px;'+(e.enabled?'':'opacity:.45;pointer-events:none')+'">';
+    if (k === 'mysql_ext'){
+      html += '<div class="row" style="margin-top:2px">'+
+        '<div><label>'+trLabel('外部库地址|DB host')+'</label><input type="text" data-bx="host" value="'+esc(e.host)+'" style="max-width:220px"></div>'+
+        '<div style="max-width:120px"><label>'+trLabel('端口|Port')+'</label><input type="text" data-bx="port" value="'+esc(e.port)+'"></div>'+
+        '<div style="max-width:160px"><label>'+trLabel('账号|User')+'</label><input type="text" data-bx="user" value="'+esc(e.user)+'"></div>'+
+        '<div style="max-width:200px"><label>'+trLabel('密码|Password')+'</label><input type="password" data-bx="password" value="'+esc(e.password)+'"></div></div>'+
+        '<div class="hint" style="margin-top:6px">'+trLabel('备份该实例的全部业务库(排除系统库); 127.0.0.1 即本机(host 网络); 恢复: ./restore.sh mysql_ext <库名>|Backs up all business DBs of that instance (system DBs excluded); 127.0.0.1 = this host (host network); restore: ./restore.sh mysql_ext <db>')+'</div>';
+    }
     html += '<label>'+trLabel('备份日|Backup days')+' <span class="hint">'+trLabel('可多选|multi-select')+'</span></label>'+
       '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div class="segs">';
     for (let d=1; d<=7; d++) html += '<label><input type="checkbox" data-bkd="'+k+':'+d+'" '+(e.days.includes(d)?'checked':'')+'>'+WEEK[d]+'</label>';
@@ -3165,7 +3403,7 @@ function renderBackup(){
   for (const k of active){
     const e = b.engines[k];
     box.querySelector('[data-bken="'+k+'"]').onchange = ev => {
-      e.enabled = ev.target.checked; saveLocal(); renderBackup();
+      e.enabled = ev.target.checked; saveLocal(); withFocus(renderBackup);
     };
     box.querySelectorAll('[data-bkd^="'+k+':"]').forEach(c => c.onchange = () => {
       const d = +c.dataset.bkd.split(':')[1];
@@ -3176,11 +3414,16 @@ function renderBackup(){
     box.querySelectorAll('[data-bkq^="'+k+':"]').forEach(btn => btn.onclick = () => {
       const mode = btn.dataset.bkq.split(':')[1];
       e.days = mode === 'every' ? [1,2,3,4,5,6,7] : [1,2,3,4,5];
-      saveLocal(); renderBackup();
+      saveLocal(); withFocus(renderBackup);
       toast(mode === 'every' ? trLabel('已选每天备份|Daily backup selected') : trLabel('已选工作日备份|Weekday backup selected'));
     });
     const h = box.querySelector('[data-bkhour="'+k+'"]'); if (h) h.onchange = () => { e.hour = +h.value; saveLocal(); };
     const kp = box.querySelector('[data-bkkeep="'+k+'"]'); if (kp) kp.oninput = () => { e.keep = kp.value; saveLocal(); };
+    if (k === 'mysql_ext'){
+      box.querySelectorAll('[data-bx]').forEach(i => i.oninput = () => {
+        e[i.dataset.bx] = i.value; saveLocal();
+      });
+    }
   }
 }
 
@@ -3239,7 +3482,9 @@ function strLabel(s){
   return ['','弱','一般','良好','强'][s] || '';
 }
 function strRule(s){
-  return [t('strRule1'), t('strRule2'), t('strRule3'), t('strRule4')][s] || t('strRule1');
+  // s 取 1..4(弱/一般/良好/强), 数组无占位下标, 必须按 s-1 取;
+  // 曾按 [s] 取导致整体错一位: 良好显示"符合推荐强度", 强反而越界回退成弱级建议"≥8 位..."
+  return [t('strRule1'), t('strRule2'), t('strRule3'), t('strRule4')][s - 1] || t('strRule1');
 }
 function syncStrength(key){
   const bar = document.querySelector('.strength[data-str="'+key+'"]');
@@ -3290,7 +3535,7 @@ function renderDb(){
     } else {
       html += '<div class="row">'+
         '<div style="flex:2.2"><label>数据库地址 <span class="hint">127.0.0.1 自动改写 host-gateway</span></label><input type="text" data-dbhost="'+app+'" value="'+esc(conf.host)+'"></div>'+
-        '<div style="max-width:120px;min-width:100px"><label>端口</label><input type="text" data-dbport="'+app+'" value="'+conf.port+'"></div>'+
+        '<div style="max-width:120px;min-width:100px"><label>端口</label><input type="text" data-dbport="'+app+'" value="'+esc(conf.port)+'"></div>'+
         '</div><div class="row" style="margin-top:12px">'+
         '<div><label>库名</label><input type="text" data-dbschema="'+app+'" value="'+esc(conf.schema)+'"></div>'+
         '<div><label>账号</label><input type="text" data-dbuser="'+app+'" value="'+esc(conf.user)+'"></div>'+
@@ -3369,16 +3614,17 @@ function buildConfig(){
     lang: LANG,
     services: [...selected],
     ports: {...state.ports},
+    service_versions: deepClone(state.service_versions || {}),
     secrets: {...state.secrets},
     deploy_dir: $('#deploy_dir').value.trim(),
     docker_data_root: $('#data_root').value.trim(),
     registry_mirrors: $('#mirrors').value.split('\n').map(s=>s.trim()).filter(Boolean),
-    extra_ports: JSON.parse(JSON.stringify(cleanExtraPorts(state.extra))),
-    backup: JSON.parse(JSON.stringify(normBackup(state.backup))),
-    db: JSON.parse(JSON.stringify(state.db)),
-    topology: JSON.parse(JSON.stringify(state.topology || {})),
-    servers: JSON.parse(JSON.stringify(state.servers || [])),
-    java: JSON.parse(JSON.stringify(state.java || {})),
+    extra_ports: deepClone(cleanExtraPorts(state.extra)),
+    backup: deepClone(normBackup(state.backup)),
+    db: deepClone(state.db),
+    topology: deepClone(state.topology || {}),
+    servers: deepClone(state.servers || []),
+    java: deepClone(state.java || {}),
     multihost: (() => {
       const out = {};
       for (const k of Object.keys(state.mh || {})){
@@ -3389,14 +3635,19 @@ function buildConfig(){
       }
       return out;
     })(),
-    replicas: JSON.parse(JSON.stringify(state.replicas || {})),
-    features: JSON.parse(JSON.stringify(state.features || {})),
-    cluster: JSON.parse(JSON.stringify(state.cluster || {enabled:false})),
+    replicas: deepClone(state.replicas || {}),
+    features: deepClone(state.features || {}),
+    cluster: deepClone(state.cluster || {enabled:false}),
     proxies: state.proxies.map(p => {
-      const o = JSON.parse(JSON.stringify(p));
+      const o = deepClone(p);
       o.trusted_proxies = p.realip ? String(p.trusted||'').split(/[\s,]+/).filter(Boolean) : [];
       return o;
     }),
+    // NGINX 子配置: 与自定义端口行同口径, 名称与内容全空的占位行不入配置(只填一半保留, 由后端提示)
+    nginx_extra_confs: (state.nginxConfs || []).map(r => ({
+      name: String(r.name == null ? '' : r.name).trim(),
+      content: String(r.content == null ? '' : r.content)
+    })).filter(r => r.name !== '' || r.content.trim() !== ''),
   };
 }
 function applyConfig(cfg){
@@ -3407,6 +3658,8 @@ function applyConfig(cfg){
   $('#mirrors').value = ((cfg.registry_mirrors && cfg.registry_mirrors.length) ? cfg.registry_mirrors
     : (CATALOG.defaults.registry_mirrors || [])).join('\n');
   selected.clear(); (cfg.services || []).forEach(s => selected.add(s));
+  Object.keys(state.service_versions).forEach(k => delete state.service_versions[k]);
+  Object.assign(state.service_versions, cfg.service_versions || {});
   Object.keys(state.ports).forEach(k => delete state.ports[k]); Object.assign(state.ports, cfg.ports || {});
   Object.keys(state.secrets).forEach(k => delete state.secrets[k]); Object.assign(state.secrets, cfg.secrets || {});
   Object.keys(state.db).forEach(k => delete state.db[k]); Object.assign(state.db, cfg.db || {});
@@ -3461,6 +3714,9 @@ function applyConfig(cfg){
   state.proxies = (cfg.proxies || []).map(p => Object.assign(pxDefaultSite(), p, {
     trusted: Array.isArray(p.trusted_proxies) ? p.trusted_proxies.join(', ') : (p.trusted || '')
   }));
+  // NGINX 子配置: 归一为 {name, content}, 旧配置无该键 -> 空
+  state.nginxConfs = (Array.isArray(cfg.nginx_extra_confs) ? cfg.nginx_extra_confs : []).map(r =>
+    Object.assign({ name: '', content: '' }, r && typeof r === 'object' ? r : {}));
   if ($('#arch').value === 'arm64') selected.delete('mysql57');
   prunePx();   // 旧配置里可能带着已取消服务的读写分离开关/端口, 恢复时对齐当前勾选
   renderSvcGridSync();
@@ -3887,6 +4143,7 @@ function openProgress(){
   $('#mFile').textContent = ''; $('#mStat').textContent = '';
   $('#mDownloads').style.display = 'none'; $('#mDownloads').innerHTML = '';
   $('#mCancel').classList.remove('hidden'); $('#mClose').classList.add('hidden');
+  $('#mOpen').classList.add('hidden');
   clearInterval(pollTimer);
   wasCollecting = false; mtlReadyShown = false;
   mtlBoxSig = ''; mtlRefs = null;   // 新一轮打包: 物料盒强制重建
@@ -3934,6 +4191,7 @@ async function poll(){
       msg('打包完成!\n' + s.result.path + ' (' + s.result.size_mb + ' MB)\n' +
           '已生成同名 .sha256 校验文件, 与压缩包一起拷贝到服务器可在部署时自动校验完整性\n\n' +
           '服务器部署: 解压后进入目录执行  ./deploy.sh  (root)', 'ok');
+      $('#mOpen').classList.remove('hidden');   // 完成即给「打开本地目录」直达 dist/
     }
   }
 }
@@ -4007,10 +4265,25 @@ function renderWarehouse(){
     }
   }
   for (const [s, meta] of Object.entries(CATALOG.services)){
-    for (const arch of (meta.supported_arch || ['amd64'])){
-      const ok = p['img_'+s+'_'+arch];
-      row(trLabel(meta.label) + (LANG === 'en' ? ' image' : ' 镜像'), arch, ok, (sz.images[s]||{})[arch] || 0,
-          (meta.is_plugin ? '插件' : ''), 'img');
+    const versions = Object.keys(meta.versions || {});
+    if (versions.length > 1){
+      // 多版本服务: 每个可选版本单独一行(默认版本标注), 所选版本的缺料才计入打包阻断
+      for (const ver of versions){
+        const isDefault = ver === meta.tag;
+        const verNote = (meta.is_plugin ? '插件 · ' : '') +
+          (isDefault ? trLabel('默认版本|default') : trLabel('可选版本|optional')) + ' · ' + ver;
+        for (const arch of (meta.supported_arch || ['amd64'])){
+          const ok = p['img_'+s+'_'+ver+'_'+arch];
+          row(trLabel(meta.label) + ' ' + ver, arch, ok,
+              (((sz.images_ver||{})[s]||{})[ver]||{})[arch] || 0, verNote, 'img');
+        }
+      }
+    } else {
+      for (const arch of (meta.supported_arch || ['amd64'])){
+        const ok = p['img_'+s+'_'+arch];
+        row(trLabel(meta.label) + (LANG === 'en' ? ' image' : ' 镜像'), arch, ok, (sz.images[s]||{})[arch] || 0,
+            (meta.is_plugin ? '插件' : ''), 'img');
+      }
     }
     if (meta.cluster && meta.cluster.images){
       for (const arch of (meta.supported_arch || ['amd64'])){
@@ -4056,15 +4329,145 @@ function setupWhFilter(){
     applyWhFilter();
   });
 }
+/* ---------- 历史产物(打包记录入库) 与 配置模板 ---------- */
+const histFilter = { status: '' };
+let histDelArm = null, tplDelArm = null, histQTimer = null;
+
+function histStatusBadge(st){
+  const map = { success:['histStOk','ok'], failed:['histStFail','bad'], running:['histStRun','run'] };
+  const it = map[st] || [null, 'run'];
+  return '<span class="hst ' + it[1] + '">' + esc(it[0] ? t(it[0]) : trText(st)) + '</span>';
+}
+function histRowHtml(b){
+  const name = b.name || ((b.project || '未命名方案') + ' · ' + (b.arch || ''));
+  const tips = [];
+  if (b.project) tips.push('项目: ' + b.project);
+  const svcs = (() => { try { return JSON.parse(b.services || '[]'); } catch(e){ return []; } })();
+  if (svcs.length) tips.push('组件: ' + svcs.join(', '));
+  if (b.cluster) tips.push('K8s 集群');
+  if (b.error) tips.push('错误: ' + b.error);
+  if (b.source === 'disk') tips.push('历史文件(打包记录功能上线前产物)');
+  const del = b.source === 'db'
+    ? '<button class="mini hdet" data-id="' + b.id + '">' + esc(t('histDetail')) + '</button> ' +
+      '<button class="mini hdel' + (histDelArm === b.id ? ' arm' : '') + '" data-id="' + b.id + '">' +
+      esc(histDelArm === b.id ? t('histDelArm') : t('histDel')) + '</button>'
+    : '';
+  const missing = b.file_exists === false && b.status === 'success' ? ' <span class="hint" title="文件已被手工清理, 仅剩记录">⚠</span>' : '';
+  return '<tr>' +
+    '<td class="mono" style="max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + esc(tips.join(' | ')) + '">' +
+      esc(name) + missing + '</td>' +
+    '<td>' + (b.arch ? esc(b.arch) : '—') + '</td>' +
+    '<td>' + histStatusBadge(b.status) + '</td>' +
+    '<td>' + (b.size_mb ? b.size_mb + ' MB' : '—') + '</td>' +
+    '<td>' + (b.duration_s ? fmtTime(b.duration_s) : '—') + '</td>' +
+    '<td>' + esc(b.created_at || '') + '</td>' +
+    '<td class="mono hint" style="max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + esc(b.sha256 || '') + '">' +
+      (b.sha256 ? esc(b.sha256.slice(0, 16)) + '…' : '—') + '</td>' +
+    '<td>' + del + '</td></tr>';
+}
 async function loadBundles(){
   try {
-    const d = await api('/api/bundles');
-    $('#outBody').innerHTML = d.bundles.length
-      ? d.bundles.map(b => '<tr><td class="mono">'+esc(b.name)+'</td><td>'+b.size_mb+' MB</td><td>'+b.mtime+'</td>'+
-          '<td class="mono hint" style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="'+esc(b.sha256||'')+'">'+
-          (b.sha256 ? esc(b.sha256.slice(0,16)) + '…' : '—')+'</td></tr>').join('')
-      : '<tr><td colspan="4" class="hint">暂无产物</td></tr>';
+    const p = new URLSearchParams();
+    if (histFilter.status) p.set('status', histFilter.status);
+    const q = (($('#histQ') && $('#histQ').value) || '').trim();
+    if (q) p.set('q', q);
+    const d = await api('/api/history' + (p.toString() ? '?' + p.toString() : ''));
+    const rows = d.records || [];
+    $('#outBody').innerHTML = rows.length
+      ? rows.map(histRowHtml).join('')
+      : '<tr><td colspan="8" class="hint">' + esc(t('histEmpty')) + '</td></tr>';
+    $$('#outBody .hdet').forEach(btn => btn.onclick = async () => {
+      try {
+        showDetail(await api('/api/history/get?id=' + btn.dataset.id));
+      } catch(e){ toast(t('detFail') + ': ' + trMsg(e.message)); }
+    });
+    $$('#outBody .hdel').forEach(btn => btn.onclick = () => {
+      const id = +btn.dataset.id;
+      if (histDelArm !== id){   // 两段式确认: 首次点变红, 3 秒不点自动还原
+        histDelArm = id; loadBundles();
+        setTimeout(() => { if (histDelArm === id){ histDelArm = null; loadBundles(); } }, 3000);
+        return;
+      }
+      histDelArm = null;
+      api('/api/history/delete', { id: id }).then(() => { toast(t('histDeleted')); loadBundles(); })
+        .catch(e => { toast(trMsg(e.message)); loadBundles(); });
+    });
   } catch(e){}
+}
+function showDetail(d){
+  /* 打包详情抽屉: 脱敏配置快照 + 物料清单(打包记录的完整回看) */
+  const name = d.name || ((d.project || '未命名方案') + ' · ' + (d.arch || ''));
+  $('#detMeta').textContent = name + (d.created_at ? ' · ' + d.created_at : '');
+  const cfgEl = $('#detCfg');
+  if (d.config && Object.keys(d.config).length){
+    cfgEl.textContent = JSON.stringify(d.config, null, 2);
+    cfgEl.classList.remove('hint');
+  } else {
+    cfgEl.textContent = t('detCfgEmpty');
+    cfgEl.classList.add('hint');
+  }
+  const mats = d.materials || [];
+  $('#detBody').innerHTML = mats.length
+    ? mats.map(m => '<tr>' +
+        '<td>' + esc(m.service) + '</td>' +
+        '<td class="mono" style="max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + esc(m.ref || '') + '">' +
+          esc(m.ref || '—') + '</td>' +
+        '<td class="mono hint" style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + esc(m.file || '') + '">' +
+          esc(m.file || '—') + '</td>' +
+        '<td>' + (m.size_mb ? m.size_mb + ' MB' : '—') + '</td></tr>').join('')
+    : '<tr><td colspan="4" class="hint">' + esc(t('detMatEmpty')) + '</td></tr>';
+  openDrawer('detail');
+}
+function tplRowHtml(tp){
+  return '<tr>' +
+    '<td class="mono">' + esc(tp.name) + '</td>' +
+    '<td class="hint" style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + esc(tp.remark || '') + '">' +
+      esc(tp.remark || '—') + '</td>' +
+    '<td>' + esc(tp.updated_at || '') + '</td>' +
+    '<td><button class="mini tload" data-id="' + tp.id + '">' + esc(t('tplLoad')) + '</button> ' +
+      '<button class="mini tdel' + (tplDelArm === tp.id ? ' arm' : '') + '" data-id="' + tp.id + '">' +
+      esc(tplDelArm === tp.id ? t('tplDeleteArm') : t('tplDelete')) + '</button></td></tr>';
+}
+async function loadTemplates(){
+  try {
+    const d = await api('/api/templates');
+    const rows = d.templates || [];
+    $('#tplBody').innerHTML = rows.length
+      ? rows.map(tplRowHtml).join('')
+      : '<tr><td colspan="4" class="hint">' + esc(t('tplEmpty')) + '</td></tr>';
+    $$('#tplBody .tload').forEach(btn => btn.onclick = async () => {
+      try {
+        const d2 = await api('/api/templates/get', { id: +btn.dataset.id });
+        applyConfig(d2.config);
+        closeDrawers();
+        toast(t('tplLoaded') + ': ' + (d2.name || ''));
+      } catch(e){ toast(t('tplLoadFail') + ': ' + trMsg(e.message)); }
+    });
+    $$('#tplBody .tdel').forEach(btn => btn.onclick = () => {
+      const id = +btn.dataset.id;
+      if (tplDelArm !== id){   // 两段式确认, 与历史记录删除同口径
+        tplDelArm = id; loadTemplates();
+        setTimeout(() => { if (tplDelArm === id){ tplDelArm = null; loadTemplates(); } }, 3000);
+        return;
+      }
+      tplDelArm = null;
+      api('/api/templates/delete', { id: id }).then(() => { toast(t('tplDeleted')); loadTemplates(); })
+        .catch(e => { toast(trMsg(e.message)); loadTemplates(); });
+    });
+  } catch(e){
+    $('#tplBody').innerHTML = '<tr><td colspan="4" class="hint">' + esc(trMsg(e.message)) + '</td></tr>';
+  }
+}
+async function saveTemplate(){
+  const name = (($('#tplName') && $('#tplName').value) || '').trim();
+  if (!name){ toast(t('tplNeedName')); return; }
+  try {
+    await api('/api/templates', { name: name, remark: (($('#tplRemark') && $('#tplRemark').value) || '').trim(),
+                                 config: buildConfig() });
+    $('#tplName').value = ''; $('#tplRemark').value = '';
+    toast(t('tplSaved') + ': ' + name);
+    loadTemplates();
+  } catch(e){ toast(trMsg(e.message)); }
 }
 
 /* ================================================================
@@ -4095,9 +4498,15 @@ function collectReadiness(){
   const clOn = !!(state.cluster && state.cluster.enabled);
   const arch = ($('#arch') && $('#arch').value) || 'amd64';
 
-  // 简短汇总(沿用原 updateStat 计算; 中文由 EN_DICT/observer 兜底翻译)
+  // 简短汇总(沿用原 updateStat 计算; 中文由 EN_DICT/observer 兜底翻译); 多版本按所选版本取体积
   let mb = (CATALOG.sizes.docker[arch] || 0) + (CATALOG.sizes.compose[arch] || 0);
-  for (const s of svcs) mb += (CATALOG.sizes.images[s] || {})[arch] || 0;
+  for (const s of svcs){
+    const m = CATALOG.services[s] || {};
+    const chosen = state.service_versions[s];
+    const verSz = (chosen && m.versions && m.versions[chosen])
+      ? (((CATALOG.sizes.images_ver || {})[s] || {})[chosen] || {})[arch] : null;
+    mb += verSz != null ? verSz : (CATALOG.sizes.images[s] || {})[arch] || 0;
+  }
   const parts = [];
   if (svcs.length) parts.push('中间件 <b>' + svcs.length + '</b> 项');
   if (clOn) parts.push('K8s 集群 <b>' + esc(state.cluster.kube_version) + '</b>');
@@ -4126,6 +4535,12 @@ function collectReadiness(){
   }
   if (selected.has('nacos') && !state.db.nacos) res.passwords.push({ label: t('dbNacos'), el: null, step: 4, problem: 'empty' });
   if (selected.has('xxljob') && !state.db.xxljob) res.passwords.push({ label: t('dbXxljob'), el: null, step: 4, problem: 'empty' });
+  // 外部 MySQL 备份: 启用后连接信息必须填全(地址/账号/密码), 否则服务器上每轮备份都会失败
+  if (selected.has('mysql_client')){
+    const bx = normBackup(state.backup).engines.mysql_ext;
+    if (bx.enabled && (!String(bx.host).trim() || !String(bx.user).trim() || !bx.password))
+      res.passwords.push({ label: trLabel('外部 MySQL 备份连接|External MySQL backup connection'), el: null, step: 4, problem: 'empty' });
+  }
 
   // 物料缺失: 复用 CATALOG.files_present; 静态演示无后端数据时不误报
   if (!STATIC_MODE){
@@ -4134,7 +4549,13 @@ function collectReadiness(){
     if (!fp['compose_' + arch]) res.materials.push({ label: t('mtlCompose', {a:arch}), step: 1 });
     for (const s of svcs){
       const meta = CATALOG.services[s] || {};
-      if (!fp['img_' + s + '_' + arch]) res.materials.push({ label: t('mtlImage', {a:trLabel(meta.label)}), step: 1 });
+      // 多版本服务: 按所选版本判缺料(选了 1.31.8 只看 1.31.8 的 tar), 单版本/默认走原键
+      const chosen = state.service_versions[s];
+      const key = (chosen && meta.versions && meta.versions[chosen])
+        ? 'img_' + s + '_' + chosen + '_' + arch : 'img_' + s + '_' + arch;
+      if (!fp[key]) res.materials.push({ label: t('mtlImage', {a:trLabel(meta.label)}) +
+          (chosen && meta.versions && meta.versions[chosen] ? ' (' + chosen + ')' : ''),
+          svc: s, step: 2 });   // 镜像缺料归「选择中间件」(版本下拉在该页), docker/compose 归基础设施
     }
   }
 
@@ -4148,9 +4569,11 @@ function collectReadiness(){
     if (!state.servers.length) res.k8s.push({ label: t('k8sNoNodes'), step: 1 });
   }
 
-  res.byStep[1] = res.materials.length + res.k8s.length;
+  const mat1 = res.materials.filter(x => x.step === 1).length;   // docker/compose 二进制: 基础设施
+  const mat2 = res.materials.length - mat1;                      // 镜像 tar: 「选择中间件」页的版本选错/缺料
+  res.byStep[1] = mat1 + res.k8s.length;
   res.byStepWarn[1] = res.k8s.length;   // 配置类提醒(黄色), 不含自动补齐的信息项
-  res.byStep[2] = (!svcs.length && !clOn) ? 1 : 0;
+  res.byStep[2] = (!svcs.length && !clOn ? 1 : 0) + mat2;
   res.byStep[3] = res.ports.length;
   res.byStep[4] = res.passwords.length;
   return res;
@@ -4202,6 +4625,33 @@ function refreshReadiness(){
   renderStepStatus(r);
   decorateLongForms();
 }
+/* 勾选类交互会整块重建 DOM(如备份开关重建 backupBox), 键盘/读屏用户的焦点随元素销毁掉回 body。
+   包住重渲染调用: 记住焦点元素的定位特征(data-* 属性/id/name + 同名序号 + 光标位置), 渲染后找回并还原。 */
+function withFocus(fn){
+  const ae = document.activeElement;
+  let q = null, idx = -1, sel = null;
+  if (ae && ae !== document.body && ae.tagName){
+    const attr = ae.attributes && Array.prototype.find.call(ae.attributes, a => a.name.indexOf('data-') === 0);
+    if (attr) q = '[' + attr.name + '="' + attr.value + '"]';
+    else if (ae.id) q = '#' + ae.id;
+    else if (ae.name) q = '[name="' + ae.name + '"]';
+    if (q){
+      const all = document.querySelectorAll(q);
+      idx = Array.prototype.indexOf.call(all, ae);
+      if (ae.selectionStart != null){ sel = [ae.selectionStart, ae.selectionEnd]; }
+    }
+  }
+  fn();
+  if (!q) return;
+  const all = document.querySelectorAll(q);
+  const el = all[idx >= 0 ? idx : 0];
+  if (el && el.focus){
+    try {
+      el.focus({ preventScroll: true });
+      if (sel && el.setSelectionRange) el.setSelectionRange(sel[0], sel[1]);
+    } catch(_){}
+  }
+}
 function flashField(el){
   if (!el) return;
   el.classList.remove('flash', 'flash-card');
@@ -4219,9 +4669,9 @@ function expandGroupOf(el){
 /* 点击就绪度 chip / 步骤徽标: 先展开「具体哪一条、是否阻断」的明细, 再精准定位到元素。
    旧实现只把整个 #sec-cluster 大分区闪 1.5 秒, 用户根本看不出 K8s 缺的是哪一项。 */
 function readinessKindsOfStep(s){
-  return ({1:['materials','k8s','info'], 2:[], 3:['ports'], 4:['passwords'], 5:[]})[s] || [];
+  return ({1:['materials','k8s','info'], 2:['materials'], 3:['ports'], 4:['passwords'], 5:[]})[s] || [];
 }
-function showReadinessPanel(kinds, r){
+function showReadinessPanel(kinds, r, step){
   const bar = document.querySelector('.actionbar'); if (!bar) return;
   let p = document.getElementById('rdPanel');
   if (!p){
@@ -4231,7 +4681,10 @@ function showReadinessPanel(kinds, r){
     bar.appendChild(p);
   }
   const items = [];
-  (kinds || []).forEach(k => (r[k] || []).forEach((it, i) => items.push({ kind:k, idx:i, it:it })));
+  (kinds || []).forEach(k => (r[k] || []).forEach((it, i) => {
+    if (step && it.step && Number(step) !== it.step) return;   // materials 跨两页: 面板只列本步骤的条目
+    items.push({ kind:k, idx:i, it:it });
+  }));
   const head = '<div class="rd-panel-h"><b>'+esc(t('rdPanelTitle'))+'</b>'+
     '<button type="button" class="rd-panel-x" aria-label="'+esc(t('rdPanelClose'))+'">✕</button></div>';
   if (!items.length){
@@ -4255,6 +4708,16 @@ function showReadinessPanel(kinds, r){
 function locateReadiness(kind, idx, r){
   const list = r[kind] || [], item = list[idx] || list[0];
   if (kind === 'materials'){
+    if (item && item.step === 2){   // 镜像缺料: 版本下拉在「选择中间件」卡片上, 跳过去换版本
+      gotoView('2');
+      setTimeout(() => {
+        const card = item.svc && document.querySelector('.svc[data-key="' + item.svc + '"]');
+        if (!card) return;
+        card.scrollIntoView({ behavior:'smooth', block:'center' });
+        flashField(card);
+      }, 80);
+      return;
+    }
     gotoView('1'); openDrawer('wh'); flashField($('#btnWh')); return;
   }
   if (kind === 'k8s' || kind === 'info'){

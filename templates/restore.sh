@@ -10,6 +10,7 @@
 #    ./restore.sh <服务名> <库名> <文件名>        恢复指定的备份文件
 #    以上命令均可追加 --yes 跳过交互确认(用于自动化)
 #    服务名即 compose 服务/容器名: mysql8 / postgres / mongodb ...
+#    外部库备份固定用服务名 mysql_ext (目标为备份时的那个实例, 连接信息在 backup.conf)
 #
 #  行为: 恢复前会先把目标库当前内容做一次安全备份(pre_restore_*), 恢复即覆盖同名库/表。
 #  配置: 同目录 backup.conf (优先) 或 .env 中的对应密码
@@ -129,6 +130,52 @@ restore_mysql() {
   fi
 }
 
+#================= MySQL 外部库 (经 mysql_client 容器远程恢复) =================
+restore_mysql_ext() {
+  local SVC="$1" DB="$2" FILE="$3"
+  [ -n "${MYSQL_EXT_HOST:-}" ] || die "未找到外部库连接信息 (缺少 backup.conf 或未启用外部库备份)"
+  printf '%s' "$DB" | grep -qE '^[A-Za-z0-9_]+$' || die "库名不合法: $DB"
+  container_running mysql_client || die "mysql_client 容器未运行或不存在 (外部库恢复经该容器执行, docker ps 查看)"
+
+  # 恢复前安全备份 (在备份时的同一实例上, 对同名库现做一次导出)
+  local NOW_TS PRE DB_EXISTS
+  NOW_TS="$(date +%Y%m%d_%H%M%S)"
+  PRE="$BACKUP_DIR/$SVC/pre_restore_${DB}_${NOW_TS}.sql.gz"
+  DB_EXISTS="$(docker exec -e MYSQL_PWD="$MYSQL_EXT_PASSWORD" mysql_client mysql \
+    -h"$MYSQL_EXT_HOST" -P"$MYSQL_EXT_PORT" -u"$MYSQL_EXT_USER" -N \
+    -e "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name='$DB';" 2>/dev/null || echo 0)"
+  if [ "${DB_EXISTS:-0}" -gt 0 ]; then
+    mkdir -p "$BACKUP_DIR/$SVC"
+    log "目标库已存在, 先做恢复前安全备份 -> $(basename "$PRE")"
+    docker exec -e MYSQL_PWD="$MYSQL_EXT_PASSWORD" mysql_client \
+      mysqldump -h"$MYSQL_EXT_HOST" -P"$MYSQL_EXT_PORT" -u"$MYSQL_EXT_USER" \
+      --single-transaction --routines --triggers --events \
+      --default-character-set=utf8mb4 --databases "$DB" 2>/dev/null | gzip > "$PRE" \
+      && [ "$(stat -c%s "$PRE" 2>/dev/null || echo 0)" -gt 500 ] \
+      || die "恢复前安全备份失败, 已中止恢复 (原备份文件未动)"
+    log "安全备份完成 ($(du -h "$PRE" | cut -f1))"
+  else
+    log "目标库当前不存在(首次恢复), 跳过安全备份"
+  fi
+
+  ask_confirm "$SVC/$DB"
+  log "开始导入(大库可能耗时较久, 请勿中断)..."
+  gunzip -c "$FILE" | docker exec -i -e MYSQL_PWD="$MYSQL_EXT_PASSWORD" mysql_client \
+    mysql -h"$MYSQL_EXT_HOST" -P"$MYSQL_EXT_PORT" -u"$MYSQL_EXT_USER" \
+    --default-character-set=utf8mb4 2>&1 | grep -v "Using a password" || true
+  local CNT
+  CNT="$(docker exec -e MYSQL_PWD="$MYSQL_EXT_PASSWORD" mysql_client mysql \
+    -h"$MYSQL_EXT_HOST" -P"$MYSQL_EXT_PORT" -u"$MYSQL_EXT_USER" -N \
+    -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$DB';" 2>/dev/null || echo 0)"
+  log "恢复完成: $SVC/$DB 现有表数量 $CNT"
+  # 目标库原先不存在时 PRE 只是算好的路径、并未真正落盘, 不能提示一个不存在的文件
+  if [ -f "${PRE:-}" ]; then
+    log "如需回退本次恢复, 可用恢复前安全备份: $(basename "$PRE")"
+  else
+    log "本次恢复未生成恢复前安全备份(目标库原先不存在)"
+  fi
+}
+
 #================= PostgreSQL =================
 restore_pg() {
   local SVC="$1" DB="$2" FILE="$3"
@@ -210,7 +257,12 @@ SVC="${ARGS[0]}"
 DB="${ARGS[1]}"
 F="${ARGS[2]:-}"
 
-container_running "$SVC" || die "容器未运行或不存在: $SVC (docker ps 查看)"
+# 外部库备份的服务名 mysql_ext 不是容器名, 运行检查对象换成承载客户端的 mysql_client
+case "$SVC" in
+  mysql_ext) RUN_SVC="mysql_client" ;;
+  *)         RUN_SVC="$SVC" ;;
+esac
+container_running "$RUN_SVC" || die "容器未运行或不存在: $RUN_SVC (docker ps 查看)"
 
 # 按引擎匹配通配: mysql/postgres 为 .sql.gz, mongodb 为 .archive
 case "$SVC" in
@@ -227,10 +279,17 @@ fi
 [ -n "${FILE:-}" ] && [ -f "$FILE" ] || die "未找到备份文件: ${F:-($SVC/$DB 下没有 ${DB}_*$GLOB)}"
 FILE="$(cd "$(dirname "$FILE")" && pwd)/$(basename "$FILE")"
 
+# 真正动库前拿锁, 与 backup.sh 互斥(同一把 $BACKUP_DIR/.lock):
+# 备份/恢复并发会让备份抓到恢复中间态的不一致数据; 取消/失败时进程退出自动释放锁
+if command -v flock >/dev/null 2>&1; then
+  flock -n 9 || die "有备份或恢复任务正在进行中, 为避免数据不一致请稍后再试"
+fi
+
 log "准备恢复: $FILE"
-log "目标: 容器 $SVC / 数据库 $DB"
+log "目标: 容器 $RUN_SVC / 数据库 $DB"
 
 case "$SVC" in
+  mysql_ext)          restore_mysql_ext "$SVC" "$DB" "$FILE" ;;
   *mongo*)            restore_mongo "$SVC" "$DB" "$FILE" ;;
   *postgres*|*pgsql*) restore_pg    "$SVC" "$DB" "$FILE" ;;
   *)                  restore_mysql "$SVC" "$DB" "$FILE" ;;

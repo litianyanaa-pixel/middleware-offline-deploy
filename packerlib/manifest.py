@@ -1,9 +1,15 @@
 # -*- coding: utf-8 -*-
 """离线包 manifest.sh / 部署摘要 / images.txt 生成"""
+from pathlib import Path
+
 from .catalog import PLUGINS, PROXYSQL_META
+from .cluster import cluster_materials
 from .compose import backup_crons, plugin_ctx, resolve_db
 from .multinode import gen_nodes
-from .util import bash_quote, is_multihost, master_server_ip, proxysql_name, tr
+from .paths import BASE_DIR
+from .util import (bash_quote, is_multihost, master_server_ip, proxysql_name,
+                   svc_image, svc_images_rel, svc_sql_upgrades, svc_version, tr)
+from .validate import validate_config
 
 
 def _java_local_enabled(cfg):
@@ -14,7 +20,8 @@ def _java_local_enabled(cfg):
     return (not cfg.get("servers")) or ("local" in (j.get("targets") or []))
 
 
-def gen_manifest_sh(cfg, catalog, client_img, summary_lines, bundle_name=None):
+def gen_manifest_sh(cfg, catalog, client_img, summary_lines, bundle_name=None, nodes=None):
+    """nodes: 调用方已算好的多机节点计划(gen_nodes 结果), 传入可省一次重复计算(仅用其数量)"""
     ports = cfg["ports"]
     db = cfg["db"]
     services = cfg["services"]
@@ -58,8 +65,9 @@ def gen_manifest_sh(cfg, catalog, client_img, summary_lines, bundle_name=None):
             chown_dirs.append("redis/log")
         elif s == "nginx":
             data_dirs += ["nginx/conf", "nginx/html", "nginx/logs", "nginx/ssl"]
-        else:
+        elif meta.get("data_dir"):
             data_dirs += ["%s/data" % meta["data_dir"], "%s/log" % meta["data_dir"]]
+        # data_dir 为空的纯工具型插件(如 mysql_client)无持久化目录, 不登记
 
     local_mysql = ""
     if "mysql8" in services and not is_multihost(cfg, "mysql8"):
@@ -84,29 +92,25 @@ def gen_manifest_sh(cfg, catalog, client_img, summary_lines, bundle_name=None):
         elif s == "nacos":
             health_http.append("%s|http://127.0.0.1:%d/" % (cn, ports["nacos_console"]))
         elif s == "xxljob":
-            health_http.append("%s|http://127.0.0.1:%d/xxl-job-admin/" % (cn, ports["xxljob"]))
+            # 控制台路径按版本可配(3.5.0 起挂在 /, 旧版为 /xxl-job-admin/)
+            chosen = svc_version(cfg, "xxljob", catalog["services"]["xxljob"])
+            hp = ((catalog["services"]["xxljob"].get("versions") or {}).get(chosen) or {}).get("health_path") \
+                or "/xxl-job-admin/"
+            health_http.append("%s|http://127.0.0.1:%d%s" % (cn, ports["xxljob"], hp))
     if "minio" in services:
         health_http.append("minio|http://127.0.0.1:%d/minio/health/live" % ports["minio_api"])
 
     # 集群形态附加的容器/目录/端口/健康清单 (多机时容器在节点上, 主部署机清单跳过)
-    if topology.get("mysql8") == "master-slave" and "mysql8" not in mh_all:
-        for _r in range(reps.get("mysql8", 1)):
-            _rsvc = "mysql8-replica" if _r == 0 else "mysql8-replica%d" % (_r + 1)
-            _rport = "mysql8_replica" if _r == 0 else "mysql8_replica%d" % (_r + 1)
-            container_names.append(_rsvc)
-            data_dirs += ["%s/data" % _rsvc, "%s/log" % _rsvc]
-            chown_dirs.append("%s/log" % _rsvc)
-            port_keys.append(ports[_rport])
-            health_wait.append(_rsvc)
-    if topology.get("mysql57") == "master-slave" and "mysql57" not in mh_all:
-        for _r in range(reps.get("mysql57", 1)):
-            _rsvc = "mysql57-replica" if _r == 0 else "mysql57-replica%d" % (_r + 1)
-            _rport = "mysql57_replica" if _r == 0 else "mysql57_replica%d" % (_r + 1)
-            container_names.append(_rsvc)
-            data_dirs += ["%s/data" % _rsvc, "%s/log" % _rsvc]
-            chown_dirs.append("%s/log" % _rsvc)
-            port_keys.append(ports[_rport])
-            health_wait.append(_rsvc)
+    for _s in ("mysql8", "mysql57"):
+        if topology.get(_s) == "master-slave" and _s not in mh_all:
+            for _r in range(reps.get(_s, 1)):
+                _rsvc = "%s-replica" % _s if _r == 0 else "%s-replica%d" % (_s, _r + 1)
+                _rport = "%s_replica" % _s if _r == 0 else "%s_replica%d" % (_s, _r + 1)
+                container_names.append(_rsvc)
+                data_dirs += ["%s/data" % _rsvc, "%s/log" % _rsvc]
+                chown_dirs.append("%s/log" % _rsvc)
+                port_keys.append(ports[_rport])
+                health_wait.append(_rsvc)
     if topology.get("redis") == "sentinel" and "redis" not in mh_all:
         container_names.append("redis-replica")
         data_dirs += ["redis-replica/data", "redis-replica/log"]
@@ -165,7 +169,7 @@ def gen_manifest_sh(cfg, catalog, client_img, summary_lines, bundle_name=None):
         "MYSQL_MULTIHOST_SVC=%s" % bash_quote(next((s for s in ("mysql8", "mysql57") if is_multihost(cfg, s)), "")),
         "MYSQL_MULTIHOST_HOST=%s" % bash_quote(next((master_server_ip(cfg, s) for s in ("mysql8", "mysql57") if is_multihost(cfg, s)), "")),
         "MYSQL_MULTIHOST_PORT=%s" % next((str(ports[s]) for s in ("mysql8", "mysql57") if is_multihost(cfg, s)), "0"),
-        "NODES_COUNT=%d" % len(gen_nodes(cfg, catalog)),
+        "NODES_COUNT=%d" % len(nodes if nodes is not None else gen_nodes(cfg, catalog)),
         "JAVA_ENABLED=%d" % (1 if _java_local_enabled(cfg) else 0),
         "JAVA_HOME_DIR=%s" % (bash_quote((cfg.get("java") or {}).get("install_dir") or "/data/java")
                               if _java_local_enabled(cfg) else ""),
@@ -217,6 +221,9 @@ def gen_manifest_sh(cfg, catalog, client_img, summary_lines, bundle_name=None):
         "BACKUP_CRONS=(%s)" % " ".join(bash_quote("%s|%s" % (eng, cron)) for eng, cron in backup_crons(b)),
         "BACKUP_DIR=%s" % bash_quote(b.get("dir") or "/data/backup/db"),
     ]
+    # XXL-Job 版本升级 SQL(所选版本声明 sql_upgrades 时非空; deploy.sh 在已有库上幂等执行)
+    xxl_upgrades = svc_sql_upgrades(cfg, "xxljob", catalog["services"]["xxljob"]) if "xxljob" in services else []
+    lines.append("XXL_UPGRADES=(%s)" % " ".join(bash_quote(u) for u in xxl_upgrades))
     for s in services:
         if s in PLUGINS and hasattr(PLUGINS[s], "manifest_lines"):
             lines += PLUGINS[s].manifest_lines(cfg, ports, plugin_ctx(cfg))
@@ -246,30 +253,20 @@ def build_summary_lines(cfg, catalog):
     if "nginx" in services_of(cfg):
         lines.append("NGINX        http://__IP__:%d   (配置目录 %s/nginx)|NGINX        http://__IP__:%d   (config dir %s/nginx)"
                      % (ports["nginx_http"], cfg["deploy_dir"], ports["nginx_http"], cfg["deploy_dir"]))
-    if "mysql57" in services_of(cfg):
-        if is_multihost(cfg, "mysql57"):
-            mip = mh_ip("mysql57", "master")
-            rips = mh_ip("mysql57", "replicas")
-            lines.append("MySQL 5.7 多机主从  主库 %s:%d  从库 %s|MySQL 5.7 multi-host  master %s:%d  replicas %s"
-                         % (mip, ports["mysql57"], ",".join("%s:%d" % (r, ports["mysql57_replica"]) for r in rips),
-                            mip, ports["mysql57"], ",".join("%s:%d" % (r, ports["mysql57_replica"]) for r in rips)))
+    for _s, _nm in (("mysql57", "MySQL 5.7"), ("mysql8", "MySQL 8.0")):
+        if _s not in services_of(cfg):
+            continue
+        if is_multihost(cfg, _s):
+            mip = mh_ip(_s, "master")
+            rips = mh_ip(_s, "replicas")
+            lines.append("%s 多机主从  主库 %s:%d  从库 %s|%s multi-host  master %s:%d  replicas %s"
+                         % (_nm, mip, ports[_s], ",".join("%s:%d" % (r, ports["%s_replica" % _s]) for r in rips),
+                            _nm, mip, ports[_s], ",".join("%s:%d" % (r, ports["%s_replica" % _s]) for r in rips)))
         else:
-            lines.append("MySQL 5.7    __IP__:%d  mysql -h<ip> -P%d -uroot" % (ports["mysql57"], ports["mysql57"]))
-            if (cfg.get("topology") or {}).get("mysql57") == "master-slave":
-                lines.append("MySQL 5.7 从库 __IP__:%d  (只读, GTID 自动同步主库|replica, read-only, GTID sync from master)"
-                             % ports["mysql57_replica"])
-    if "mysql8" in services_of(cfg):
-        if is_multihost(cfg, "mysql8"):
-            mip = mh_ip("mysql8", "master")
-            rips = mh_ip("mysql8", "replicas")
-            lines.append("MySQL 8.0 多机主从  主库 %s:%d  从库 %s|MySQL 8.0 multi-host  master %s:%d  replicas %s"
-                         % (mip, ports["mysql8"], ",".join("%s:%d" % (r, ports["mysql8_replica"]) for r in rips),
-                            mip, ports["mysql8"], ",".join("%s:%d" % (r, ports["mysql8_replica"]) for r in rips)))
-        else:
-            lines.append("MySQL 8.0    __IP__:%d  mysql -h<ip> -P%d -uroot" % (ports["mysql8"], ports["mysql8"]))
-            if (cfg.get("topology") or {}).get("mysql8") == "master-slave":
-                lines.append("MySQL 8.0 从库 __IP__:%d  (只读, GTID 自动同步主库|replica, read-only, GTID sync from master)"
-                             % ports["mysql8_replica"])
+            lines.append("%s    __IP__:%d  mysql -h<ip> -P%d -uroot" % (_nm, ports[_s], ports[_s]))
+            if (cfg.get("topology") or {}).get(_s) == "master-slave":
+                lines.append("%s 从库 __IP__:%d  (只读, GTID 自动同步主库|replica, read-only, GTID sync from master)"
+                             % (_nm, ports["%s_replica" % _s]))
     for _px in ("mysql8", "mysql57"):
         if not (cfg.get("features") or {}).get("proxysql_" + _px):
             continue
@@ -339,16 +336,93 @@ def gen_images_txt(cfg, catalog):
         if s in ("mysql8", "mysql57", "redis") and is_multihost(cfg, s):
             continue   # 多机: 镜像随节点分发
         meta = catalog["services"][s]
-        rel = meta["images"][arch]
-        items.append(("%s-%s.tar" % (s, arch), rel, "%s:%s" % (meta["image"], meta["tag"])))
+        rel = svc_images_rel(cfg, s, meta, arch)
+        items.append(("%s-%s.tar" % (s, arch), rel, svc_image(cfg, s, meta)))
     needs_client, client_img = resolve_db(cfg)
     has_local_mysql = any(s in cfg["services"] for s in ("mysql57", "mysql8")) and not any(
         is_multihost(cfg, s) for s in ("mysql57", "mysql8"))
-    if needs_client and not has_local_mysql:
+    if needs_client and not has_local_mysql and "mysql_client" not in cfg["services"]:
+        # mysql_client 服务勾选时镜像随服务打包, 这里不再重复带
         meta = catalog["services"]["mysql8"]
         rel = meta["images"][arch]
         items.append(("mysql8-%s.tar" % arch, rel, client_img))
     if (cfg.get("features") or {}).get("proxysql"):
         items.append(("proxysql-%s.tar" % arch, PROXYSQL_META["images"][arch],
                       "%s:%s" % (PROXYSQL_META["image"], PROXYSQL_META["tag"])))
-    return items
+    # 去重: mysql_client 与 mysql8 复用同一份仓库 tar, 同一文件只打包一次(deploy.sh 按 tag 加载, 与包内文件名无关)
+    seen, uniq = set(), []
+    for it in items:
+        if it[1] in seen:
+            continue
+        seen.add(it[1])
+        uniq.append(it)
+    return uniq
+
+
+def material_snapshot(cfg, catalog):
+    """打包记录的物料快照: 本次打包参数对应的离线物料文件清单(镜像 tar /
+    docker·compose 安装包 / K8s 集群物料), 供 store.pack_material 落库,
+    回答「这个包是用仓库里哪个版本的哪个文件打出来的」。
+
+    与 gen_images_txt 同源解析(多版本选择/多机分流/kafka 集群形态口径一致),
+    只在打包成功后调用; 逐段尽力而为 —— 物料缺失不造假行, 任何异常只影响
+    快照完整度, 绝不影响打包本身。文件哈希不做全量计算(镜像 tar 动辄数百 MB,
+    打包流程已对最终产物整体做 sha256), 有 .sha256 边车文件时顺手读取。
+    """
+    rows = []
+    # 先按 pack() 同一套规范化整理参数(resolve_db/cluster_materials 读的是
+    # 规范化后的键, 原始 cfg 直接解析会 KeyError), 保证快照与实际打包同口径
+    try:
+        cfg, _warns = validate_config(dict(cfg), catalog)
+    except Exception:
+        pass   # 打包已成功, 配置必然有效; 此分支仅防御, 退回原始参数继续尽力解析
+    arch = cfg.get("arch") if cfg.get("arch") in ("amd64", "arm64") else "amd64"
+
+    def add(service, ref, src):
+        """登记一行物料: src 为仓库相对路径或绝对 Path; 文件缺失/异常静默跳过"""
+        try:
+            p = src if isinstance(src, Path) else BASE_DIR / src
+            if p.is_dir():
+                size = sum(f.stat().st_size for f in p.glob("**/*") if f.is_file())
+            elif p.is_file():
+                size = p.stat().st_size
+            else:
+                return
+            sha = ""
+            sha_file = p.with_suffix(p.suffix + ".sha256")
+            if sha_file.is_file():
+                first = sha_file.read_text(encoding="utf-8").split()
+                if first:
+                    sha = first[0]
+            try:
+                rel = str(p.relative_to(BASE_DIR))
+            except ValueError:
+                rel = str(p)
+            rows.append({"service": str(service), "ref": str(ref or ""), "file": rel,
+                         "size_mb": round(size / 1048576, 1), "sha256": sha})
+        except OSError:
+            pass
+
+    # 1) 镜像 tar: 与打包同源(gen_images_txt 含服务镜像/mysql 客户端复用/proxysql/kafka 集群)
+    try:
+        for fname, rel, ref in gen_images_txt(cfg, catalog):
+            svc = fname.rsplit("-%s.tar" % arch, 1)[0] if arch in fname else "image"
+            add(svc, ref, rel)
+    except Exception:
+        pass
+    # 2) docker / compose 安装包(纯集群包不带, 与 pack() 的 big_files 口径一致)
+    if cfg.get("services"):
+        for name, key in (("docker", "docker"), ("compose", "compose")):
+            meta = catalog.get(key) or {}
+            rel = (meta.get("packages") or {}).get(arch)
+            if rel:
+                add(name, str(meta.get("version") or ""), rel)
+    # 3) K8s 集群物料(kk / artifact / 二进制缓存目录 / 离线镜像包); 目录行记聚合体积
+    if (cfg.get("cluster") or {}).get("enabled"):
+        try:
+            _missing, items = cluster_materials(cfg, catalog)
+            for bundle_rel, src in items:
+                add("cluster", bundle_rel, src)
+        except Exception:
+            pass
+    return rows

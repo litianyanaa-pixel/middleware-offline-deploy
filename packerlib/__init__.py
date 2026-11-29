@@ -8,11 +8,10 @@ from .paths import (  # 路径常量与根 logger
     BASE_DIR, CATALOG_FILE, CLUSTER_SH, DIST_DIR, HTML_FILE, LOGOS_JS,
     PLUGINS_DIR, SERVER_SH, SQL_DIR, TPL_DIR, WAREHOUSE, log,
 )
-from .util import (  # 通用工具/正则/密码
+from .util import (  # 通用工具/正则
     IP_RE, LINUX_PATH_RE, MIRROR_RE, PASSWORD_RE, PROJECT_RE, PackError,
-    USERNAME_RE, WEBHOOK_RE, bash_quote, env_quote, gen_nacos_token,
-    gen_random_password, has_multihost, is_multihost, master_server_ip, tr,
-    valid_ipv4,
+    USERNAME_RE, WEBHOOK_RE, bash_quote, env_quote, has_multihost, is_multihost,
+    master_server_ip, tr, valid_ipv4,
 )
 from .catalog import (  # 服务目录与插件加载
     PLUGINS, PROXYSQL_META, _load_plugins, load_catalog,
@@ -71,7 +70,7 @@ __all__ = [
     'SQL_DIR', 'TPL_DIR', 'WAREHOUSE', 'log',
     'IP_RE', 'LINUX_PATH_RE', 'MIRROR_RE', 'PASSWORD_RE',
     'PROJECT_RE', 'PackError', 'USERNAME_RE', 'WEBHOOK_RE',
-    'bash_quote', 'env_quote', 'gen_nacos_token', 'gen_random_password',
+    'bash_quote', 'env_quote',
     'has_multihost', 'is_multihost', 'master_server_ip', 'tr',
     'valid_ipv4', 'PLUGINS', 'PROXYSQL_META', '_load_plugins',
     'load_catalog', '_ETCD_ENV_KEYS', '_ETCD_ENV_ORDER', 'check_warehouse',

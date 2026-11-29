@@ -6,6 +6,8 @@ Elasticsearch 中间件插件 (单节点, 内置安全认证: elastic 账号 / E
   warehouse/images/elasticsearch/9.3.0/amd64.tar
   warehouse/images/elasticsearch/9.3.0/arm64.tar
 """
+from packerlib.util import svc_image
+
 SERVICE_KEY = "elasticsearch"
 
 META = {
@@ -59,7 +61,7 @@ def compose_block(cfg, ports, ctx):
     networks:
       - app-network""" % {
         "svc": SERVICE_KEY,
-        "image": "%s:%s" % (META["image"], META["tag"]),
+        "image": svc_image(cfg, SERVICE_KEY, META),
         "port": ports["es_http"],
         "extra_ports": ctx["extra_ports_lines"](SERVICE_KEY),
     }

@@ -6,6 +6,8 @@ Grafana 插件 (可视化面板, 数据源/仪表盘自动预配)
   warehouse/images/grafana/13.2.1/amd64.tar
   warehouse/images/grafana/13.2.1/arm64.tar
 """
+from packerlib.util import svc_image, env_quote
+
 SERVICE_KEY = "grafana"
 
 META = {
@@ -96,19 +98,16 @@ def compose_block(cfg, ports, ctx):
     networks:
       - app-network""" % {
         "svc": SERVICE_KEY,
-        "image": "%s:%s" % (META["image"], META["tag"]),
+        "image": svc_image(cfg, SERVICE_KEY, META),
         "port": ports["web"],
         "extra_ports": ctx["extra_ports_lines"](SERVICE_KEY),
     }
 
 
 def env_lines(cfg, ports, ctx):
-    def q(v):
-        v = str(v)
-        return '"%s"' % v if ("#" in v or " " in v) else v
     return [
-        "GRAFANA_ADMIN_USER=%s" % q(ctx["secrets"].get("GRAFANA_ADMIN_USER", "")),
-        "GRAFANA_ADMIN_PASSWORD=%s" % q(ctx["secrets"].get("GRAFANA_ADMIN_PASSWORD", "")),
+        "GRAFANA_ADMIN_USER=%s" % env_quote(ctx["secrets"].get("GRAFANA_ADMIN_USER", "")),
+        "GRAFANA_ADMIN_PASSWORD=%s" % env_quote(ctx["secrets"].get("GRAFANA_ADMIN_PASSWORD", "")),
     ]
 
 

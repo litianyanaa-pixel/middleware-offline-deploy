@@ -352,15 +352,32 @@ def _prepare_module():
     return _PREPARE
 
 
+_TAR_VALID_CACHE = {}
+
+
 def _tar_valid(path):
-    """tar.gz/tgz 完整性快速校验(损坏返回 False)"""
+    """tar.gz/tgz 完整性快速校验(损坏返回 False)。
+    结果按 (大小, mtime) 缓存: getmembers 是全量解压扫描, 而同一次打包
+    cluster_materials 最多跑 3 轮(补料前后复检), Web 预览也会反复触发;
+    文件被补料替换后 mtime 变化, 缓存自动失效, 正确性不受影响。"""
     try:
-        import tarfile
-        with tarfile.open(path) as tf:
-            tf.getmembers()
-        return True
-    except Exception:
+        st = path.stat()
+        key = (str(path), st.st_size, st.st_mtime_ns)
+    except OSError:
         return False
+    hit = _TAR_VALID_CACHE.get(key)
+    if hit is None:
+        try:
+            import tarfile
+            with tarfile.open(path) as tf:
+                tf.getmembers()
+            hit = True
+        except Exception:
+            hit = False
+        if len(_TAR_VALID_CACHE) > 256:   # 防长期运行的 Web 进程无限增长
+            _TAR_VALID_CACHE.clear()
+        _TAR_VALID_CACHE[key] = hit
+    return hit
 
 
 def cluster_materials(cfg, catalog):
@@ -531,11 +548,12 @@ def cluster_materials(cfg, catalog):
     return missing, items
 
 
-def gen_upgrade_sh(cfg):
-    """一键集群升级脚本: 导入目标版本离线镜像 → 铺三件套到 kk 缓存 → kk upgrade cluster"""
+def gen_upgrade_sh(cfg, catalog=None):
+    """一键集群升级脚本: 导入目标版本离线镜像 → 铺三件套到 kk 缓存 → kk upgrade cluster
+    catalog 可由调用方传入(builder 已持有), 省一次磁盘重读+全部插件重加载"""
     cl = cfg["cluster"]
     up_to = cl["upgrade_to"]
-    catalog = load_catalog()
+    catalog = catalog or load_catalog()
     sandbox = "registry.k8s.io/pause:%s" % (((catalog["cluster"]["versions"].get(up_to) or {})
                                              .get("sandbox_image_tag") or ""))
     return r"""#!/usr/bin/env bash

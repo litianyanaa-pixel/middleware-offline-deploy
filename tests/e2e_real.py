@@ -236,12 +236,18 @@ class Runner:
     def step_health_report(self):
         for h in self.hosts:
             d = self._q(self.pkg_dir[h])
-            # 只判定报告存在 + 无失败标记, 不回显报告内容(报告含明文账号密码)
+            # 部署报告落在 $DEPLOY_DIR(manifest.sh 声明), 与解包目录不是同一路径
             rc, out, _err = self.cmd(
-                h, "test -f %s/部署报告.txt && grep -c '✗\\|FAIL' %s/部署报告.txt || echo MISSING"
-                   % (d, d))
-            if rc != 0 or "MISSING" in out:
-                return False, "%s 部署报告缺失" % h
+                h, "grep -E '^DEPLOY_DIR=' %s/manifest.sh | head -1 | cut -d= -f2- | tr -d \"'\"" % d)
+            if rc != 0 or not out.strip():
+                return False, "%s 无法从 manifest.sh 解析 DEPLOY_DIR" % h
+            dep = self._q(_posix_path(out.strip().splitlines()[-1]))
+            # 文件存在性与失败计数分开判定: 曾经 test -f && grep -c || MISSING 把
+            # "报告健康(0 个失败标记)"也误判成缺失(grep 零匹配退出码为 1)
+            rc, out, _err = self.cmd(h, "test -f %s/部署报告.txt && echo Y || echo N" % dep)
+            if out.strip() != "Y":
+                return False, "%s 部署报告缺失 (%s/部署报告.txt)" % (h, dep)
+            rc, out, _err = self.cmd(h, "grep -c '✗\\|FAIL' %s/部署报告.txt; true" % dep)
             fails = (out.strip().splitlines() or ["0"])[-1]
             if fails.isdigit() and int(fails) > 0:
                 return False, "%s 报告含 %s 项失败标记" % (h, fails)
@@ -251,6 +257,10 @@ class Runner:
     def step_backup_restore(self):
         for h in self.hosts:
             d = self._q(self.pkg_dir[h])
+            # 无数据库服务(或未启用外部库备份)的包不携带 restore.sh/backup.sh, 本步整体跳过
+            rc, out, _err = self.cmd(h, "test -f %s/restore.sh && echo Y || echo N" % d)
+            if out.strip() != "Y":
+                continue
             # 从 / 目录(任意 cwd)执行 restore.sh list, 校验能列出备份
             rc, out, _err = self.cmd(
                 h, "cd / && %s/restore.sh list" % d, timeout=180)
@@ -260,7 +270,7 @@ class Runner:
             rc2, _o2, _e2 = self.cmd(h, "cd %s && ./backup.sh" % d, timeout=300)
             if rc2 != 0:
                 return False, "%s backup.sh rc=%d" % (h, rc2)
-        return True, "%d 台主机 restore.sh list(任意 cwd) + backup.sh 通过" % len(self.hosts)
+        return True, "%d 台主机 restore.sh list(任意 cwd) + backup.sh 通过(无 restore.sh 的包自动跳过)" % len(self.hosts)
 
     # ---- 步骤 7: 重部署配置保留 ----
     def step_redeploy_keep(self):

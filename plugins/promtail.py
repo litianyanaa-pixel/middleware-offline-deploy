@@ -6,6 +6,8 @@ Promtail 插件 (采集 docker 容器 json-file 日志推送 Loki)
   warehouse/images/promtail/3.6.11/amd64.tar
   warehouse/images/promtail/3.6.11/arm64.tar
 """
+from packerlib.util import svc_image
+
 SERVICE_KEY = "promtail"
 
 META = {
@@ -22,6 +24,8 @@ META = {
     },
     "ports": [],
     "secrets": [],
+    # 硬依赖: compose depends_on + 日志直推 loki:3100, 不选 Loki 会生成连不上的配置
+    "requires": ["loki"],
     "note": "需与 Loki 同选; 读取 /var/lib/docker/containers 日志(需 json-file 驱动, daemon.json 已配置)",
 }
 
@@ -42,7 +46,7 @@ def compose_block(cfg, ports, ctx):
     networks:
       - app-network""" % {
         "svc": SERVICE_KEY,
-        "image": "%s:%s" % (META["image"], META["tag"]),
+        "image": svc_image(cfg, SERVICE_KEY, META),
     }
 
 

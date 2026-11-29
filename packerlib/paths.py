@@ -14,6 +14,7 @@ SERVER_SH = BASE_DIR / "server" / "deploy.sh"
 CLUSTER_SH = BASE_DIR / "server" / "deploy-cluster.sh"
 HTML_FILE = BASE_DIR / "packer.html"
 DIST_DIR = BASE_DIR / "dist"
+DB_FILE = BASE_DIR / "mw_packer.db"   # 打包端 SQLite 存储(打包记录/日志/配置模板)
 SQL_DIR = BASE_DIR / "sql"
 TPL_DIR = BASE_DIR / "templates"
 WAREHOUSE = BASE_DIR / "warehouse"

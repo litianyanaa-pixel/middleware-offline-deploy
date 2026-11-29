@@ -6,6 +6,8 @@ Kibana 中间件插件 (Elasticsearch 可视化, 版本须与 ES 完全一致)
   warehouse/images/kibana/9.3.0/amd64.tar
   warehouse/images/kibana/9.3.0/arm64.tar
 """
+from packerlib.util import svc_image
+
 SERVICE_KEY = "kibana"
 
 META = {
@@ -24,6 +26,8 @@ META = {
         {"key": "kibana_web", "label": "Kibana 端口|Kibana port", "default": 5601, "container": 5601},
     ],
     "secrets": [],
+    # 硬依赖: compose depends_on + 容器网络直连 elasticsearch:9200, 不选 ES 会生成连不上的配置
+    "requires": ["elasticsearch"],
     "note": "版本必须与 Elasticsearch 完全一致; 服务账号 kibana_system 由部署脚本自动启用, 浏览器登录账号 elastic / ELASTIC_PASSWORD",
 }
 
@@ -46,7 +50,7 @@ def compose_block(cfg, ports, ctx):
 %(extra_ports)s    networks:
       - app-network""" % {
         "svc": SERVICE_KEY,
-        "image": "%s:%s" % (META["image"], META["tag"]),
+        "image": svc_image(cfg, SERVICE_KEY, META),
         "port": ports["kibana_web"],
         "extra_ports": ctx["extra_ports_lines"](SERVICE_KEY),
     }

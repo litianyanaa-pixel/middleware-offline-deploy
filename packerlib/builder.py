@@ -24,13 +24,34 @@ from .contract import SCHEMA_VERSION, build_contract, gen_contract_sh
 from .manifest import build_summary_lines, gen_images_txt, gen_manifest_sh
 from .multinode import (gen_distribute_sh, gen_node_install_sh, gen_nodes,
                         gen_proxysql_conf)
-from .nginx_conf import gen_nginx_confs, px_ssl_rel
+from .nginx_conf import gen_nginx_confs, gen_nginx_extra_confs, px_ssl_rel
 from .nacos_sql import build_nacos_sql
 from .paths import (BASE_DIR, CATALOG_FILE, CLUSTER_SH, DIST_DIR, HTML_FILE, LOGOS_JS,
                     SERVER_SH, SQL_DIR, TPL_DIR, WAREHOUSE, log)
 from .progress import PackProgress
-from .util import PackError, bash_quote, has_multihost, is_multihost, proxysql_name, tr
+from .util import (PackError, bash_quote, is_multihost, proxysql_name,
+                   svc_sql_upgrades, tr)
 from .validate import check_warehouse, validate_config
+
+
+def _file_hash(path, algo, chunk=4 * 1024 * 1024):
+    """分块计算大文件哈希(md5/sha256)。
+    kk artifact 可达 GB 级、二进制缓存单个几十~几百 MB, read_bytes 整读进内存
+    会让打包峰值内存随物料体积线性暴涨; 4MB 分块流式计算无此问题。"""
+    h = hashlib.new(algo)
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(chunk), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def _apply_xxl_token(sql, token):
+    """XXL_JOB_ACCESS_TOKEN 联动: 3.5.0 起执行器注册令牌落库(xxl_job_group.access_token),
+    SQL 里的种子值与占位符统一替换为登记值, 保证与 compose PARAMS 的 accessToken 一致"""
+    if token:
+        sql = sql.replace("'default_token'", "'%s'" % token)
+        sql = sql.replace("__XXL_ACCESS_TOKEN__", token)
+    return sql
 
 
 CLUSTER_ONLY_SH = """#!/usr/bin/env bash
@@ -350,7 +371,7 @@ def pack(cfg, catalog, out_dir=None, progress=None):
             if src.is_file():
                 big_files.append(("%s/%s" % (bundle_name, rel), src))
                 if rel.startswith("cluster/") and rel.endswith(".tar.gz") and cfg["cluster"]["mode"] == "artifact":
-                    cluster_md5 = hashlib.md5(src.read_bytes()).hexdigest()
+                    cluster_md5 = _file_hash(src, "md5")
             else:   # 缓存/OS包目录: 展开为单文件
                 for f in sorted(src.rglob("*")):
                     if f.is_file():
@@ -361,7 +382,7 @@ def pack(cfg, catalog, out_dir=None, progress=None):
                             inner = "/".join([rel[len("cluster/"):],
                                               str(f.relative_to(src)).replace("\\", "/")])
                             cache_hash_lines.append("%s  %s" % (
-                                hashlib.sha256(f.read_bytes()).hexdigest(), inner))
+                                _file_hash(f, "sha256"), inner))
         if cache_hash_lines:
             cluster_small["cluster/cache.sha256"] = "\n".join(cache_hash_lines) + "\n"
         cluster_small["cluster/inventory.yaml"] = gen_cluster_inventory(cfg)
@@ -381,7 +402,7 @@ def pack(cfg, catalog, out_dir=None, progress=None):
             kube_src = BASE_DIR / ("warehouse/cluster/kube/%s/%s" % (up_to, arch))
             for b in ("kubeadm", "kubelet", "kubectl"):
                 big_files.append(("%s/cluster/upgrade/%s/%s/%s" % (bundle_name, up_to, arch, b), kube_src / b))
-            cluster_small["upgrade-cluster.sh"] = gen_upgrade_sh(cfg)
+            cluster_small["upgrade-cluster.sh"] = gen_upgrade_sh(cfg, catalog)
 
     # ---- Java 运行时物料(Temurin JDK): 缺料时打包机自动下载, 包内顶层 java/ 共享单份 ----
     java_on = bool((cfg.get("java") or {}).get("enabled"))
@@ -480,7 +501,17 @@ def pack(cfg, catalog, out_dir=None, progress=None):
                 r"(VALUES \(1, 'admin', ')[0-9a-f]{64}(')",
                 lambda m: m.group(1) + hashlib.sha256(admin_pw.encode("utf-8")).hexdigest() + m.group(2),
                 xxl_sql, count=1)
+        # XXL_JOB_ACCESS_TOKEN 联动: 3.5.0 起执行器注册令牌落库(xxl_job_group.access_token),
+        # 种子值必须与 compose PARAMS 的 --xxl.job.accessToken 一致, 否则执行器注册被拒
+        access_token = str(cfg.get("secrets", {}).get("XXL_JOB_ACCESS_TOKEN", "")).strip()
+        xxl_sql = _apply_xxl_token(xxl_sql, access_token)
         sql_files["sql/xxl-job.sql"] = xxl_sql
+        # 版本升级 SQL: 所选版本声明 sql_upgrades 时随包, deploy.sh 在已有库上幂等执行
+        for rel in svc_sql_upgrades(cfg, "xxljob", catalog["services"]["xxljob"]):
+            up = BASE_DIR / rel
+            if not up.is_file():
+                raise PackError("缺少 %s" % rel)
+            sql_files[rel] = _apply_xxl_token(up.read_text(encoding="utf-8"), access_token)
 
     # ---- 配置模板 ----
     # bundle 内 conf/ 目录结构 = 部署目录结构(deploy.sh 整体拷贝到 $DEPLOY_DIR 下)
@@ -490,6 +521,8 @@ def pack(cfg, catalog, out_dir=None, progress=None):
         wizard_conf = gen_nginx_confs(cfg, catalog)
         conf_files["conf/nginx/conf/default.conf"] = wizard_conf if wizard_conf is not None \
             else (TPL_DIR / "default.conf").read_text(encoding="utf-8")
+        # NGINX 子配置: 用户粘贴的 conf.d 片段, 每段一个文件(http 上下文, 启动即 include)
+        conf_files.update(gen_nginx_extra_confs(cfg))
         conf_files["conf/nginx/html/index.html"] = TPL_DIR / "index.html"
         # 向导上传的 HTTPS 证书随包分发(容器内挂载于 /etc/nginx/ssl/wizard/...)
         for i, s in enumerate(cfg.get("proxies") or []):
@@ -544,7 +577,8 @@ def pack(cfg, catalog, out_dir=None, progress=None):
         warns += validate_compose_with_docker(compose_text, env_text)
     else:
         compose_text, env_text, images, images_txt = "", "", [], ""
-    manifest_text = gen_manifest_sh(cfg, catalog, client_img, summary_lines, bundle_name=bundle_name)
+    manifest_text = gen_manifest_sh(cfg, catalog, client_img, summary_lines,
+                                    bundle_name=bundle_name, nodes=nodes)
     # 包内契约: 同一份数据既写 manifest.json(机器可读), 又投影成 manifest.sh 末尾的
     # bash 数组(服务器无 python3/jq). deploy.sh 据此做变更 diff 与 conf 策略判定。
     contract = build_contract(cfg, catalog, images, conf_files, bundle_name)
@@ -615,7 +649,9 @@ def pack(cfg, catalog, out_dir=None, progress=None):
     for rel, src in conf_files.items():
         data = src.read_text(encoding="utf-8") if isinstance(src, Path) else src
         small_files.append(("%s/%s" % (bundle_name, rel), data.encode("utf-8"), 0o644))
-    if any(s in ("mysql57", "mysql8", "postgres", "mongodb") for s in cfg["services"]):
+    if (any(s in ("mysql57", "mysql8", "postgres", "mongodb") for s in cfg["services"])
+            or bool((cfg["backup"].get("engines") or {}).get("mysql_ext", {}).get("enabled"))):
+        # 部署了本地数据库, 或启用了外部库备份(恢复经 mysql_client 容器执行)
         small_files.append(("%s/restore.sh" % bundle_name,
                             (TPL_DIR / "restore.sh").read_text(encoding="utf-8").encode("utf-8"), 0o755))
     if any(e.get("enabled") for e in (cfg["backup"].get("engines") or {}).values()):
@@ -747,7 +783,7 @@ def pack(cfg, catalog, out_dir=None, progress=None):
 
 
 def missing_materials(catalog, archs=("amd64", "arm64")):
-    """盘点仓库缺失的镜像物料: [(镜像引用, 输出相对路径, 平台)]"""
+    """盘点仓库缺失的镜像物料: [(镜像引用, 输出相对路径, 平台)]; 多版本服务的可选版本一并纳入"""
     items = []
     for arch in archs:
         for s, meta in catalog["services"].items():
@@ -755,6 +791,11 @@ def missing_materials(catalog, archs=("amd64", "arm64")):
             if rel and not (BASE_DIR / rel).is_file():
                 ref = "%s:%s" % (meta["image"], meta["tag"])
                 items.append((ref, rel, "linux/%s" % arch))
+            # 多版本服务的可选版本物料(如 xxl-job 3.4.0/3.5.0): 缺失也让补料脚本尝试拉取
+            for ver, vmeta in (meta.get("versions") or {}).items():
+                vrel = (vmeta.get("images") or {}).get(arch)
+                if vrel and vrel != rel and not (BASE_DIR / vrel).is_file():
+                    items.append(("%s:%s" % (meta["image"], ver), vrel, "linux/%s" % arch))
         mod = PLUGINS.get("kafka")
         cl = getattr(mod, "CLUSTER", None) if mod else None
         if cl and arch in cl.get("images", {}) and not (BASE_DIR / cl["images"][arch]).is_file():

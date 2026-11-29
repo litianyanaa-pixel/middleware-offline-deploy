@@ -253,6 +253,30 @@ def test_ui_clear_button_always_visible(page):
     assert not errors, "页面存在 JS 错误: %s" % errors[:5]
 
 
+def test_ui_card_center_click_toggles(page):
+    """回归: 版本下拉曾在 label 下方横跨卡片正中(select stopPropagation 吞掉点击),
+    点卡片中部必须仍能勾选/取消 — 下拉只应吞掉自己身上的点击"""
+    pg, errors, ctx = page
+    _step(pg, 2)
+    # 有多版本下拉的服务卡(nginx 必在)存在
+    assert pg.locator('select[data-sver="nginx"]').count() == 1
+    before = pg.locator("#svcCats .svc.on").count()
+    pg.locator('.svc[data-key="nginx"]').click()   # Playwright 默认点元素正中
+    pg.wait_for_timeout(350)
+    after = pg.locator("#svcCats .svc.on").count()
+    assert after != before, "点卡片正中应触发勾选切换(不能被版本下拉挡住)"
+    pg.locator('.svc[data-key="nginx"]').click()   # 复原
+    pg.wait_for_timeout(350)
+    assert pg.locator("#svcCats .svc.on").count() == before
+    # 下拉自身切换仍正常
+    pg.locator('select[data-sver="nginx"]').select_option(
+        pg.evaluate("() => (state.service_versions.nginx || '1.31.5') === '1.31.5' ? '1.31.8' : '1.31.5'"))
+    pg.wait_for_timeout(350)
+    switched = pg.evaluate("() => state.service_versions.nginx")
+    assert switched in ("1.31.5", "1.31.8")
+    assert not errors, "页面存在 JS 错误: %s" % errors[:5]
+
+
 def test_ui_k8s_missing_material_is_info_not_problem(page):
     """缺料会自动补齐 -> 信息级, 不报红色问题; 点开明细能定位到具体缺料项"""
     pg, errors, ctx = page
@@ -302,6 +326,183 @@ def test_ui_k8s_missing_material_is_info_not_problem(page):
     badge1.click()
     pg.wait_for_timeout(300)
     assert pg.locator("#rdPanel").is_visible()
+    assert not errors, "页面存在 JS 错误: %s" % errors[:5]
+
+
+def test_ui_image_material_badge_on_middleware_step(page):
+    """回归: 镜像缺料要记到「选择中间件」徽标(tab2), 不再误记到基础设施(tab1) —
+    版本下拉在中间件页, 用户在 tab2 换个版本就能消除阻断"""
+    pg, errors, ctx = page
+    _step(pg, 2)
+    # 场景固定化: 无论仓库将来是否补了 1.31.8 的 tar, 测试都强制判缺
+    pg.evaluate("() => { if (typeof CATALOG !== 'undefined' && CATALOG.files_present) "
+                "CATALOG.files_present['img_nginx_1.31.8_amd64'] = false; }")
+    if not pg.locator('.svc[data-key="nginx"].on').count():
+        pg.locator('.svc[data-key="nginx"]').click()
+        pg.wait_for_timeout(350)
+    pg.locator('select[data-sver="nginx"]').select_option('1.31.8')
+    pg.wait_for_timeout(600)
+
+    b1, b2 = pg.locator("#stb1"), pg.locator("#badge2")
+    cls1 = (b1.get_attribute("class") or "").split()
+    assert "bad" not in cls1 and "问题" not in b1.inner_text(), \
+        "镜像缺料不应记到基础设施徽标: %r %r" % (b1.inner_text(), cls1)
+    cls2 = (b2.get_attribute("class") or "").split()
+    assert "bad" in cls2 and "问题" in b2.inner_text(), \
+        "镜像缺料应让「选择中间件」徽标变红: %r %r" % (b2.inner_text(), cls2)
+    assert "NGINX" in (b2.get_attribute("title") or ""), "徽标 hover 应写明是 NGINX 镜像缺料"
+
+    # 徽标点开明细面板: 只列本步骤的条目, 标注阻断
+    b2.click()
+    pg.wait_for_timeout(400)
+    panel = pg.locator("#rdPanel")
+    assert panel.is_visible(), "点击「选择中间件」徽标应展开明细面板"
+    assert "NGINX 镜像" in panel.inner_text(), "明细应写明具体缺什么"
+    assert panel.locator(".rd-tag.bad").count() >= 1
+
+    # 点明细项: 应跳到中间件页并高亮 nginx 卡片(当场可换版本消除阻断)
+    _step(pg, 1)   # 先离开中间件页, 让「跳到 tab2」可被观察
+    pg.wait_for_timeout(200)
+    panel.locator(".rd-item").first.click()
+    pg.wait_for_timeout(450)
+    card = pg.locator('.svc[data-key="nginx"]')
+    assert pg.evaluate("() => String(curStep)") == "2", "定位应跳到「选择中间件」页"
+    assert "flash-card" in (card.get_attribute("class") or ""), "定位应高亮 nginx 卡片"
+    # 换回有料的版本 -> 阻断消除(徽标恢复)
+    pg.locator('select[data-sver="nginx"]').select_option('1.31.5')
+    pg.wait_for_timeout(600)
+    cls2_after = (pg.locator("#badge2").get_attribute("class") or "").split()
+    assert "bad" not in cls2_after, "换回有物料的版本后「选择中间件」徽标应恢复"
+    assert not errors, "页面存在 JS 错误: %s" % errors[:5]
+
+
+def test_ui_version_select_syncs_on_config_apply(page):
+    """回归: applyConfig(导入配置/启动恢复本地配置)只走 renderSvcGridSync 不重画卡片,
+    版本下拉必须同步到 state — 曾出现下拉显示 1.31.5 而 state 是 1.31.8、
+    就绪度按 1.31.8 报缺料的显示/状态分叉(用户截图: 报错说 1.31.8, 下拉却是 1.31.5)"""
+    pg, errors, ctx = page
+    _step(pg, 2)
+    if not pg.locator('.svc[data-key="nginx"].on').count():
+        pg.locator('.svc[data-key="nginx"]').click()
+        pg.wait_for_timeout(350)
+    # 缺料前提不依赖真实仓库状态(物料补齐后该用例曾因此误红): 强制判缺 1.31.8
+    pg.evaluate("() => { CATALOG.files_present['img_nginx_1.31.8_amd64'] = false; "
+                "CATALOG.files_present['img_nginx_1.31.8_arm64'] = false; }")
+    # 模拟 applyConfig 的路径: 不经下拉 onchange, 直接改 state 后只做 grid sync
+    pg.evaluate("() => { state.service_versions.nginx = '1.31.8'; "
+                "renderSvcGridSync(); refreshReadiness(); }")
+    pg.wait_for_timeout(500)
+    assert pg.locator('select[data-sver="nginx"]').input_value() == '1.31.8', \
+        "state 改为 1.31.8 后下拉应同步显示 1.31.8 (显示与状态不得分叉)"
+    # 阻断如实指向 1.31.8(缺料是真的), 且与下拉显示一致
+    assert "1.31.8" in (pg.locator("#badge2").get_attribute("title") or ""), \
+        "徽标 hover 应指向与下拉一致的版本"
+    # 反向: state 回到 1.31.5, 下拉与阻断同时恢复
+    pg.evaluate("() => { state.service_versions.nginx = '1.31.5'; "
+                "renderSvcGridSync(); refreshReadiness(); }")
+    pg.wait_for_timeout(500)
+    assert pg.locator('select[data-sver="nginx"]').input_value() == '1.31.5'
+    cls2 = (pg.locator("#badge2").get_attribute("class") or "").split()
+    assert "bad" not in cls2, "回到有物料的 1.31.5 后不应再有镜像缺料阻断"
+    assert not errors, "页面存在 JS 错误: %s" % errors[:5]
+
+
+def test_ui_pack_done_offers_open_output_folder(page):
+    """打包完成弹窗应给出「打开本地目录」: 完成态出现且点击调 /api/open_folder;
+    进行中隐藏, 取消/失败不出现; 历史产物抽屉里有常驻入口(不真开文件管理器, stub api)"""
+    pg, errors, ctx = page
+    # 进行中: 打开目录按钮不可见
+    pg.evaluate("() => openProgress()")
+    pg.wait_for_timeout(200)
+    assert not pg.locator("#mOpen").is_visible(), "打包进行中不应出现「打开本地目录」"
+    # stub 掉 api 与轮询, 注入一次「打包完成」结果走真实 poll() 完成分支
+    pg.evaluate("""() => {
+      clearInterval(pollTimer); pollTimer = null;
+      window.__calls = [];
+      window.__api = api;
+      window.api = (path, body) => {
+        window.__calls.push([path, body === undefined ? null : body]);
+        if (path === '/api/progress')
+          return Promise.resolve({running:false, percent:100, done:1, total:1,
+            speed:0, elapsed:1, eta:0, stage:'', current:'',
+            downloads:[], result:{path:'dist/demo.tar.gz', size_mb:1, images:2,
+                                  sha256:'abc', warnings:[]}});
+        return Promise.resolve({ok:true});
+      };
+      poll();
+    }""")
+    pg.wait_for_timeout(1200)
+    assert pg.locator("#mOpen").is_visible(), "打包完成后应出现「打开本地目录」"
+    assert pg.locator("#mTitle").inner_text() == "打包完成"
+    # 点击弹窗内按钮 -> 调 /api/open_folder
+    pg.locator("#mOpen").click()
+    pg.wait_for_timeout(300)
+    # 关掉完成弹窗(遮罩会挡住页面按钮), 历史产物抽屉常驻入口同样接线
+    pg.locator("#mClose").click()
+    pg.wait_for_timeout(300)
+    pg.locator("#btnOut").click()
+    pg.wait_for_timeout(400)
+    assert pg.locator("#btnOpenDist").is_visible()
+    pg.locator("#btnOpenDist").click()
+    pg.wait_for_timeout(300)
+    calls = pg.evaluate("() => window.__calls")
+    opens = [c for c in calls if c[0] == "/api/open_folder"]
+    assert len(opens) == 2 and opens[0][1] == {} and opens[1][1] == {}, \
+        "两个入口都应以 POST {} 调 /api/open_folder, 实际: %s" % calls
+    assert not errors, "页面存在 JS 错误: %s" % errors[:5]
+
+
+def test_ui_nginx_extra_confs_paste_and_roundtrip(page):
+    """NGINX 子配置: 步骤3卡片随勾选显隐; 新增行/粘贴片段入配置; 导入恢复回显; 全空行不入配置"""
+    pg, errors, ctx = page
+    # 默认全选(含 nginx) -> 卡片可见
+    _step(pg, 3)
+    assert pg.locator("#sec-nginx-conf").is_visible()
+    pg.locator("[data-nxadd]").click()
+    pg.wait_for_timeout(200)
+    snippet = "upstream demo {\n    server mysql8:13307;\n}\n"
+    pg.locator('[data-nxf="0:name"]').fill("myapp.conf")   # 前端不拦, 后端归一去 .conf
+    pg.locator('[data-nxf="0:content"]').fill(snippet)
+    cfg = pg.evaluate("() => buildConfig()")
+    assert cfg["nginx_extra_confs"] == [{"name": "myapp.conf", "content": snippet}]
+    # 后端归一化后的配置导入 -> 行内回显已去 .conf 的名称
+    cfg2 = dict(cfg)
+    cfg2["nginx_extra_confs"] = [{"name": "myapp", "content": "keepalive 32;"}]
+    pg.evaluate("(c) => applyConfig(c)", cfg2)
+    _step(pg, 3)
+    assert pg.locator('[data-nxf="0:name"]').input_value() == "myapp"
+    assert pg.locator('[data-nxf="0:content"]').input_value() == "keepalive 32;"
+    # 再加一条全空占位行: 不入配置(与自定义端口行同口径)
+    pg.locator("[data-nxadd]").click()
+    pg.wait_for_timeout(200)
+    assert pg.evaluate("() => buildConfig()")["nginx_extra_confs"] == [
+        {"name": "myapp", "content": "keepalive 32;"}]
+    # 删除行清空配置
+    pg.locator('[data-nxdel="0"]').click()
+    pg.wait_for_timeout(200)
+    assert pg.evaluate("() => buildConfig()")["nginx_extra_confs"] == []
+    # 取消勾选 NGINX -> 卡片隐藏(与反代向导同规则)
+    _step(pg, 2)
+    pg.locator('.svc[data-key="nginx"]').click()
+    pg.wait_for_timeout(350)
+    _step(pg, 3)
+    assert not pg.locator("#sec-nginx-conf").is_visible()
+    assert not errors, "页面存在 JS 错误: %s" % errors[:5]
+
+
+def test_ui_service_cards_render_brand_logos(page):
+    """回归: packer_logos.js 曾被空占位覆盖, 全部卡片退化成字母头像。
+    卡片头像必须渲染真实品牌 logo(LOGOS 源 + <img>), 无 logo 的服务仍走字母兜底"""
+    pg, errors, ctx = page
+    _step(pg, 2)
+    n = pg.evaluate("() => (typeof LOGOS === 'undefined' ? 0 : Object.keys(LOGOS).length)")
+    assert n >= 15, "LOGOS 应加载真实 logo 源(>=15 个条目), 实际 %d" % n
+    img = pg.locator('.svc[data-key="nginx"] .avatar img')
+    assert img.count() == 1, "nginx 卡片头像应为 <img> 品牌 logo, 而非字母块"
+    assert (img.get_attribute("src") or "").startswith("data:image"), "nginx 头像应使用内联 logo 数据"
+    # 无 logo 条目的服务(如 mysql_client)仍应渲染字母兜底, 不能空白
+    fb = pg.locator('.svc[data-key="mysql_client"] .avatar .letter')
+    assert fb.count() == 1, "无 logo 服务的字母头像兜底应保留"
     assert not errors, "页面存在 JS 错误: %s" % errors[:5]
 
 
@@ -618,4 +819,194 @@ def test_ui_blank_extra_port_does_not_block_preview(page):
                          timeout=30000)
     assert "预览未通过" not in pg.locator("#msg").inner_text(), \
         "空白占位行不应阻断预览: %s" % pg.locator("#msg").inner_text()[:200]
+    assert not errors, "页面存在 JS 错误: %s" % errors[:5]
+
+
+def test_ui_password_strength_hint_matches_level(page):
+    """回归: 强度提示文案曾整体错一位——良好显示「符合推荐强度」,
+    强越界回退成弱级建议「≥8 位...」。条/标签/提示在每个等级都必须同源一致"""
+    pg, errors, ctx = page
+    _step(pg, 4)   # 账号与数据(密码区在默认全选中含 nacos, 直接切到该步可见)
+    pg.wait_for_selector('input[data-sec="NACOS_AUTH_PASSWORD"]', timeout=10000, state="attached")
+    cases = [
+        # (密码, 条上标签, 提示文案, 是否标红)
+        ("UnH6_K_T+anFsF", "强", "符合推荐强度", False),
+        ("t3fgYKjjCkQ7VcY4", "良好", "接近推荐强度", False),
+        ("abc123", "弱", "≥8 位, 建议 12 位以上并混合大小写/数字/符号", True),
+    ]
+    for val, label, rule, bad in cases:
+        pg.locator('input[data-sec="NACOS_AUTH_PASSWORD"]').fill(val)
+        pg.wait_for_timeout(120)
+        st = pg.evaluate('''(() => {
+          const bar = document.querySelector('.strength[data-str="NACOS_AUTH_PASSWORD"]');
+          const rule = document.querySelector('.str-rule[data-str-rule="NACOS_AUTH_PASSWORD"]');
+          return { label: bar.querySelector('em').textContent,
+                   rule: rule.textContent, bad: rule.classList.contains('bad') };
+        })()''')
+        assert st["label"] == label, "密码 %r 标签应为 %s, 实际 %s" % (val, label, st["label"])
+        assert st["rule"] == rule, "密码 %r 提示应为 %r, 实际 %r" % (val, rule, st["rule"])
+        assert st["bad"] is bad, "密码 %r 标红应为 %s" % (val, bad)
+    assert not errors, "页面存在 JS 错误: %s" % errors[:5]
+
+
+def test_ui_history_and_template_drawers(page):
+    """打包历史入库 + 配置模板抽屉: 记录渲染(状态徽标/耗时/失败行项目名兜底)、
+    状态筛选传参、两段式删除确认、模板保存/载入/删除 (stub api, 不碰真实库)"""
+    pg, errors, ctx = page
+    pg.evaluate("""() => {
+      window.__calls = [];
+      window.api = (path, body) => {
+        window.__calls.push([path, body === undefined ? null : body]);
+        if (path.startsWith('/api/history') && !path.includes('delete'))
+          return Promise.resolve({total: 2, records: [
+            {id: 1, name: 'demo-x86-offline', project: 'demo', arch: 'amd64',
+             services: '["nginx","redis"]', cluster: 0, config_sha: '', size_mb: 363,
+             sha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', images: 3, warn_count: 0,
+             status: 'success', error: '', duration_s: 34.3,
+             created_at: '2026-11-29 10:00:00', finished_at: '',
+             file_exists: true, source: 'db'},
+            {id: 2, name: '', project: 'broken', arch: 'arm64', services: '[]',
+             cluster: 0, config_sha: '', size_mb: 0, sha256: '', images: 0,
+             warn_count: 0, status: 'failed', error: '集群物料不全', duration_s: 3.2,
+             created_at: '2026-11-29 09:00:00', finished_at: '',
+             file_exists: false, source: 'db'}]});
+        if (path === '/api/templates')
+          return Promise.resolve({templates: [
+            {id: 5, name: '门户生产', config_sha: 'x', remark: '主从+哨兵',
+             created_at: '2026-11-29 08:00:00', updated_at: '2026-11-29 08:30:00'}]});
+        if (path === '/api/templates/get')
+          return Promise.resolve({id: 5, name: '门户生产', remark: '',
+                                  config: {project: 'portal-prod', arch: 'amd64'}});
+        return Promise.resolve({ok: true});
+      };
+    }""")
+    # ---- 历史产物抽屉: 两行记录, 成功/失败徽标, 耗时 mm:ss, 失败行以项目名兜底 ----
+    pg.locator("#btnOut").click()
+    pg.wait_for_timeout(400)
+    assert pg.locator("#outBody tr").count() == 2
+    body = pg.locator("#outBody").inner_text()
+    assert "demo-x86-offline" in body
+    assert "broken · arm64" in body, "无包名的失败记录应以「项目名 · 架构」兜底: %s" % body
+    assert "00:34" in body, "耗时 34.3s 应显示为 00:34: %s" % body
+    assert pg.locator("#outBody .hst.ok").count() == 1
+    assert pg.locator("#outBody .hst.bad").count() == 1
+    # 状态筛选: 请求带 status=failed
+    pg.locator('#histStatus button[data-s="failed"]').click()
+    pg.wait_for_timeout(300)
+    calls = pg.evaluate("() => window.__calls")
+    assert any(c[0] == "/api/history?status=failed" for c in calls), "筛选应带 status=failed: %s" % \
+        [c[0] for c in calls]
+    # 两段式删除: 首次点变「确认删除?」, 再点才 POST
+    pg.locator("#outBody .hdel").first.click()
+    pg.wait_for_timeout(250)
+    assert "确认删除" in pg.locator("#outBody .hdel").first.inner_text()
+    assert not any(c[0] == "/api/history/delete" for c in pg.evaluate("() => window.__calls")), \
+        "首次点击不应直接删除"
+    pg.locator("#outBody .hdel").first.click()
+    pg.wait_for_timeout(300)
+    calls = pg.evaluate("() => window.__calls")
+    dels = [c for c in calls if c[0] == "/api/history/delete"]
+    assert dels and dels[-1][1] == {"id": 1}, \
+        "确认后应以 {id} POST /api/history/delete: %s" % calls
+    pg.keyboard.press("Escape")
+    pg.wait_for_timeout(300)
+    # ---- 配置模板抽屉: 列表渲染 / 空名拦截 / 保存带整套配置 / 载入回填 / 删除 ----
+    pg.locator("#btnTpl").click()
+    pg.wait_for_timeout(400)
+    assert pg.locator("#tplBody tr").count() == 1
+    assert "门户生产" in pg.locator("#tplBody").inner_text()
+    n0 = len(pg.evaluate("() => window.__calls"))
+    pg.locator("#btnTplSave").click()   # 名称为空: 只 toast, 不发请求
+    pg.wait_for_timeout(250)
+    assert len(pg.evaluate("() => window.__calls")) == n0, "空名称不应调用保存接口"
+    pg.locator("#tplName").fill("tpl-browser")
+    pg.locator("#btnTplSave").click()
+    pg.wait_for_timeout(300)
+    calls = pg.evaluate("() => window.__calls")
+    saves = [c for c in calls if c[0] == "/api/templates" and c[1]]   # POST(带 body); GET 列表刷新 body 为 null
+    assert saves and saves[-1][1]["name"] == "tpl-browser" \
+        and isinstance(saves[-1][1]["config"], dict) \
+        and "services" in saves[-1][1]["config"], "保存应携带整套配置: %s" % saves
+    # 载入: 取回模板全文 -> applyConfig 回填 -> 抽屉关闭
+    pg.locator("#tplBody .tload").first.click()
+    pg.wait_for_timeout(400)
+    assert pg.locator("#project").input_value() == "portal-prod", "载入后配置应回填(项目名)"
+    assert pg.locator("#dw-tpl").evaluate("el => el.classList.contains('hidden')")
+    # 重新打开验证删除两段式(与历史删除同口径)
+    pg.locator("#btnTpl").click()
+    pg.wait_for_timeout(300)
+    pg.locator("#tplBody .tdel").first.click()
+    pg.wait_for_timeout(250)
+    assert "确认删除" in pg.locator("#tplBody .tdel").first.inner_text()
+    pg.locator("#tplBody .tdel").first.click()
+    pg.wait_for_timeout(300)
+    calls = pg.evaluate("() => window.__calls")
+    dels = [c for c in calls if c[0] == "/api/templates/delete"]
+    assert dels and dels[-1][1] == {"id": 5}, \
+        "确认后应以 {id} POST /api/templates/delete: %s" % calls
+    assert not errors, "页面存在 JS 错误: %s" % errors[:5]
+
+
+def test_ui_pack_detail_drawer(page):
+    """打包详情抽屉: 详情按钮拉 /api/history/get, 渲染脱敏配置快照 + 物料清单;
+    旧记录无快照时按「未存/无物料」空态展示, 全程无 JS 错误 (stub api, 不碰真实库)"""
+    pg, errors, ctx = page
+    pg.evaluate("""() => {
+      window.__calls = [];
+      window.api = (path, body) => {
+        window.__calls.push([path, body === undefined ? null : body]);
+        if (path.startsWith('/api/history/get'))
+          return Promise.resolve({id: 1, name: 'demo-x86-offline', project: 'demo',
+            arch: 'amd64', status: 'success', created_at: '2026-11-29 10:00:00',
+            config: {project: 'demo', arch: 'amd64',
+                     secrets: {MYSQL_ROOT_PASSWORD: '******'},
+                     servers: [{ip: '10.0.0.1', password: '******'}]},
+            materials: [
+              {service: 'nginx', ref: 'nginx:1.31.5',
+               file: 'warehouse/images/nginx/1.31.5/amd64.tar', size_mb: 165.7},
+              {service: 'cluster', ref: 'cluster/kk',
+               file: 'warehouse/cluster/kk-amd64', size_mb: 120.5}]});
+        if (path.startsWith('/api/history'))
+          return Promise.resolve({total: 1, records: [
+            {id: 1, name: 'demo-x86-offline', project: 'demo', arch: 'amd64',
+             services: '["nginx"]', cluster: 0, size_mb: 363, sha256: 'aa', images: 3,
+             warn_count: 0, status: 'success', error: '', duration_s: 34.3,
+             created_at: '2026-11-29 10:00:00', finished_at: '', file_exists: true,
+             source: 'db'}]});
+        return Promise.resolve({ok: true});
+      };
+    }""")
+    pg.locator("#btnOut").click()
+    pg.wait_for_timeout(400)
+    pg.locator("#outBody .hdet").first.click()
+    pg.wait_for_timeout(400)
+    assert not pg.locator("#dw-detail").evaluate("el => el.classList.contains('hidden')"), "详情抽屉应打开"
+    assert "demo-x86-offline" in pg.locator("#detMeta").inner_text()
+    cfg_text = pg.locator("#detCfg").inner_text()
+    assert "******" in cfg_text and '"project"' in cfg_text, "配置快照应渲染(脱敏): %s" % cfg_text
+    assert pg.locator("#detBody tr").count() == 2
+    mat_text = pg.locator("#detBody").inner_text()
+    assert "nginx:1.31.5" in mat_text and "cluster/kk" in mat_text and "165.7 MB" in mat_text
+    # 旧记录(无快照/无物料): 空态展示
+    pg.evaluate("""() => {
+      window.api = (path) => {
+        if (path.startsWith('/api/history/get'))
+          return Promise.resolve({id: 2, name: 'old-x86', project: '', arch: 'amd64',
+                                  status: 'success', created_at: '', config: null,
+                                  materials: []});
+        return Promise.resolve({total: 1, records: [
+          {id: 2, name: 'old-x86', project: '', arch: 'amd64', services: '[]', cluster: 0,
+           size_mb: 5, sha256: '', images: 0, warn_count: 0, status: 'success', error: '',
+           duration_s: 0, created_at: '', finished_at: '', file_exists: false,
+           source: 'db'}]});
+      };
+    }""")
+    pg.keyboard.press("Escape")
+    pg.wait_for_timeout(300)
+    pg.locator("#btnOut").click()
+    pg.wait_for_timeout(400)
+    pg.locator("#outBody .hdet").first.click()
+    pg.wait_for_timeout(300)
+    assert "未存" in pg.locator("#detCfg").inner_text(), "无快照应显示未存提示"
+    assert "无物料快照" in pg.locator("#detBody").inner_text()
     assert not errors, "页面存在 JS 错误: %s" % errors[:5]

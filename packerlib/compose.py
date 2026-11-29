@@ -9,9 +9,8 @@ from pathlib import Path
 
 from .catalog import PLUGINS, PROXYSQL_META
 from .nacos_sql import build_nacos_sql
-from .paths import SERVER_SH, TPL_DIR, WAREHOUSE
-from .util import (PackError, bash_quote, env_quote, gen_nacos_token,
-                   gen_random_password, is_multihost, proxysql_name, tr)
+from .util import (PackError, bash_quote, env_quote, is_multihost, proxysql_name,
+                   svc_image, tr)
 
 
 # ---------------------------------------------------------------- 生成 compose / .env / manifest
@@ -29,7 +28,9 @@ def resolve_db(cfg):
             # 多机 MySQL: 主库在远端节点, 导表需从主部署机走网络导入(用客户端镜像)
             needs_client = True
     client_img = ""
-    if needs_client:
+    if "mysql_client" in services:
+        client_img = "mysql:8.0.46"   # mysql_client 服务自带该镜像, manifest 填 MYSQL_CLIENT_IMG 供导表复用
+    elif needs_client:
         if has_local_mysql and not mh_mysql:
             client_img = "mysql:8.0.46" if "mysql8" in services else "mysql:5.7.44"
         else:
@@ -40,7 +41,7 @@ def resolve_db(cfg):
 def backup_crons(backup):
     """备份策略 -> [(engine, crontab 时间字段)], 只返回已启用的引擎。UI 1=周一..7=周日, cron 0=周日, 如 ('mysql', '0 3 * * 0,1')"""
     out = []
-    for eng in ("mysql", "pg", "mongo"):
+    for eng in ("mysql", "mysql_ext", "pg", "mongo"):
         e = ((backup or {}).get("engines") or {}).get(eng) or {}
         if not e.get("enabled"):
             continue
@@ -75,6 +76,8 @@ def gen_backup_conf(cfg):
     mysql_on, mysql_keep = eng("mysql")
     pg_on, pg_keep = eng("pg")
     mongo_on, mongo_keep = eng("mongo")
+    ext = engines.get("mysql_ext") or {}
+    ext_on, ext_keep = eng("mysql_ext")
     lines = [
         "# 由 packer.py 自动生成 — backup.sh 的配置(每种数据库独立开关/保留份数)",
         "BACKUP_DIR=%s" % bash_quote(b["dir"]),
@@ -84,6 +87,14 @@ def gen_backup_conf(cfg):
         "MYSQL_SERVICES=(%s)" % " ".join(s for s in picked if s.startswith("mysql")),
         "MYSQL_KEEP=%d" % mysql_keep,
         "MYSQL_ROOT_PASSWORD=%s" % bash_quote(cfg["secrets"].get("MYSQL_ROOT_PASSWORD", "")),
+        "",
+        "# MySQL 外部库 (经 mysql_client 容器 mysqldump 远程导出)",
+        "MYSQL_EXT_ENABLED=%d" % ext_on,
+        "MYSQL_EXT_HOST=%s" % bash_quote(ext.get("host") or ""),
+        "MYSQL_EXT_PORT=%d" % int(ext.get("port") or 3306),
+        "MYSQL_EXT_USER=%s" % bash_quote(ext.get("user") or ""),
+        "MYSQL_EXT_PASSWORD=%s" % bash_quote(ext.get("password") or ""),
+        "MYSQL_EXT_KEEP=%d" % ext_keep,
         "",
         "# PostgreSQL (pg_dump 按库导出, 容器内自带客户端)",
         "PG_ENABLED=%d" % pg_on,
@@ -201,7 +212,7 @@ def gen_compose(cfg, catalog):
       retries: 12
       start_period: 300s
     networks:
-      - app-network""" % {"svc": s, "image": "%s:%s" % (meta["image"], meta["tag"]),
+      - app-network""" % {"svc": s, "image": svc_image(cfg, s, meta),
                           "port": ports[meta["ports"][0]["key"]], "dir": meta["data_dir"],
                           "extra_ports": extra_lines(s),
                           "repl_flags": "".join("      - %s\n" % f for f in repl_flags)})
@@ -244,7 +255,7 @@ def gen_compose(cfg, catalog):
       start_period: 300s
     networks:
       - app-network""" % {"svc": _rsvc,
-                          "image": "%s:%s" % (meta["image"], meta["tag"]),
+                          "image": svc_image(cfg, s, meta),
                           "rport": ports[_rport],
                           "dir": _rsvc,
                           "sid": 2 + _r})
@@ -274,7 +285,7 @@ def gen_compose(cfg, catalog):
       timeout: 5s
       retries: 5
     networks:
-      - app-network""" % {"image": "%s:%s" % (meta["image"], meta["tag"]),
+      - app-network""" % {"image": svc_image(cfg, "redis", meta),
                           "port": ports["redis"],
                           "extra_ports": extra_lines("redis")})
     if topology.get("redis") == "sentinel" and not is_multihost(cfg, "redis"):
@@ -311,7 +322,7 @@ def gen_compose(cfg, catalog):
     deploy:
       replicas: 3
     networks:
-      - app-network""" % {"image": "%s:%s" % (meta["image"], meta["tag"]),
+      - app-network""" % {"image": svc_image(cfg, "redis", meta),
                           "rport": ports["redis_replica"]})
 
     # ---- Nacos ----
@@ -348,7 +359,7 @@ def gen_compose(cfg, catalog):
       - ./nacos/log:/home/nacos/logs
 %(depends)s%(extra)s    networks:
       - app-network""" % {
-            "image": "%s:%s" % (meta["image"], meta["tag"]),
+            "image": svc_image(cfg, "nacos", meta),
             "dbhost": conf["host"], "dbport": conf["port"], "dbname": conf["schema"],
             "dbuser": conf["user"],
             "p_main": ports["nacos_main"], "p_grpc": ports["nacos_grpc"], "p_console": ports["nacos_console"],
@@ -381,7 +392,7 @@ def gen_compose(cfg, catalog):
       - ./xxl-job/log:/data/applogs/xxl-job
 %(depends)s%(extra)s    networks:
       - app-network""" % {
-            "image": "%s:%s" % (meta["image"], meta["tag"]),
+            "image": svc_image(cfg, "xxljob", meta),
             "dbhost": conf["host"], "dbport": conf["port"], "dbname": conf["schema"], "dbuser": conf["user"],
             "port": ports["xxljob"],
             "extra_ports": extra_lines("xxljob"),
@@ -415,7 +426,7 @@ def gen_compose(cfg, catalog):
       timeout: 5s
       retries: 5
     networks:
-      - app-network""" % {"image": "%s:%s" % (meta["image"], meta["tag"]),
+      - app-network""" % {"image": svc_image(cfg, "minio", meta),
                           "p_api": ports["minio_api"], "p_console": ports["minio_console"],
                           "extra_ports": extra_lines("minio")})
 
@@ -443,7 +454,7 @@ def gen_compose(cfg, catalog):
       - ./nginx/logs:/var/log/nginx
       - ./nginx/ssl:/etc/nginx/ssl
 %(xhosts)s    networks:
-      - app-network""" % {"image": "nginx:%s" % catalog["services"]["nginx"]["tag"],
+      - app-network""" % {"image": svc_image(cfg, "nginx", catalog["services"]["nginx"]),
                           "p_http": ports["nginx_http"], "p_https": ports["nginx_https"],
                           "p_extra": ports["nginx_extra"],
                           "extra_ports": extra_lines("nginx"),

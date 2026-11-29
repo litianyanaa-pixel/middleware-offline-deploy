@@ -8,7 +8,7 @@ import tarfile
 import tempfile
 
 from .paths import BASE_DIR, SQL_DIR, WAREHOUSE, log
-from .util import PackError, bash_quote
+from .util import PackError, bash_quote, svc_images_rel, svc_version
 
 
 # ---------------------------------------------------------------- nacos SQL 提取
@@ -48,20 +48,29 @@ def extract_nacos_sql_from_tar(tar_path):
                             return data.decode("utf-8")
             except tarfile.ReadError:
                 continue
-    raise PackError("未能从 nacos 镜像中提取 mysql-schema.sql, 请手工导出后放到 warehouse/sql/nacos-mysql.sql")
+    raise PackError("未能从 nacos 镜像中提取 mysql-schema.sql, 请手工导出后放到 warehouse/sql/ 下(文件名 nacos-mysql-<版本>.sql)")
 
 
 def build_nacos_sql(cfg, catalog, prog=None):
-    """返回最终 nacos.sql 内容(带建库语句); 原始 sql 缓存到 warehouse/sql/"""
+    """返回最终 nacos.sql 内容(带建库语句); 原始 sql 按所选版本缓存到 warehouse/sql/。
+
+    缓存键 = 所选镜像版本(svc_version): 选 v3.3.0 必须用 v3.3.0 镜像里的 schema,
+    不能沿用旧版本的全局缓存文件(历史上是 nacos-mysql.sql 单份)。"""
+    meta = catalog["services"]["nacos"]
+    version = svc_version(cfg, "nacos", meta)
     cache_dir = WAREHOUSE / "sql"
-    cache = cache_dir / "nacos-mysql.sql"
+    cache = cache_dir / ("nacos-mysql-%s.sql" % version)
     if cache.is_file():
-        log.info("使用缓存的 nacos 建表 SQL: %s", cache)
+        log.info("使用缓存的 nacos 建表 SQL(%s): %s", version, cache)
         raw = cache.read_text(encoding="utf-8")
     else:
         arch = cfg["arch"]
-        tar_path = BASE_DIR / catalog["services"]["nacos"]["images"][arch]
-        log.info("首次打包: 从 %s 提取 nacos 建表 SQL(之后会缓存, 不再重复提取)", tar_path.name)
+        rel = svc_images_rel(cfg, "nacos", meta, arch)
+        tar_path = BASE_DIR / rel
+        if not tar_path.is_file():
+            raise PackError("缺少 nacos %s 镜像物料: %s|Missing nacos %s image material: %s"
+                            % (version, rel, version, rel))
+        log.info("首次打包(%s): 从 %s 提取 nacos 建表 SQL(之后会缓存, 不再重复提取)", version, tar_path.name)
         if prog is not None:
             prog.stage("提取 nacos 建表 SQL(%s, 仅首次)" % tar_path.name)
         raw = extract_nacos_sql_from_tar(tar_path)

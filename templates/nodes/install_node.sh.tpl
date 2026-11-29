@@ -63,6 +63,7 @@ fi
 
 log "等待容器健康 (最长 10 分钟)..."
 for cn in "${HEALTH_WAIT[@]}"; do
+  [ -n "$cn" ] || continue   # 空占位条目(无健康检查服务的节点)
   for i in $(seq 1 120); do
     st="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$cn" 2>/dev/null || echo missing)"
     case "$st" in healthy|running) break;; esac

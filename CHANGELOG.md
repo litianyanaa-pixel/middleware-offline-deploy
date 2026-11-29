@@ -2,6 +2,96 @@
 
 按时间倒序记录每次功能与修复。`docs/` 演示站随前端改动同步更新。
 
+## 2026-11-29 (二) 打包记录补全：脱敏配置快照 + 物料快照表 + 详情抽屉
+
+在上午 SQLite 存储层之上补两个可追溯性缺口：其一，`pack_record` 新增 `config_json` 列——打包开始时把整套配置经 `contract.mask_secrets()` 脱敏后随记录入库（顶层 secrets 区整体打码；其余按键名命中 password/passwd/secret/token，如 servers[].password SSH 密码、镜像仓库密码、外部库备份密码；`auth:"password"` 这类模式标记保留）。此前记录只有 config_sha 指纹，事后想看"这次打包到底用了什么配置"只有碰巧存过同名模板才能对上；现在失败的打包也留得住配置现场，且明文密码依旧不入库——"什么算机密"只在 contract.py 定义一处，指纹（secret_fingerprints）与脱敏（mask_secrets）共用同一判定。旧库平滑迁移：`CREATE TABLE IF NOT EXISTS` 不会给已存在的表补列，首次连接时 PRAGMA 探测缺列则 ALTER 补齐（空串=未存快照），已在真实 mw_packer.db 上验证。其二，新增 `pack_material` 物料快照表（pack_record 1:N，外键级联）：打包成功后由 `manifest.material_snapshot()`（新增，与 gen_images_txt 同源解析，先过一遍 validate_config 保证与 pack() 同口径）把本包实际用到的离线物料定格落库——镜像 tar（镜像短名 image:tag + 仓库相对路径 + 体积 + .sha256 边车摘要）、Docker/Compose 安装包（版本号）、K8s 集群物料（kk/artifact/二进制缓存目录/离线镜像包，目录行记聚合体积），回答"这个包是用仓库里哪个版本的哪个文件打出来的"；缺料不造假行，任何异常只削减快照绝不打断打包；不做镜像 tar 全量哈希（数百 MB，最终产物整体已有 sha256 覆盖完整性）。
+
+接口与前端：`GET /api/history/get?id` 返回单条记录全文（记录字段 + config 脱敏快照 + materials 清单），挂在 startswith("/api/history") 之前（前缀路由次序敏感）；Web worker 与 CLI `--config` 在 record_finish 后同口径落物料快照。历史抽屉每行新增「详情」按钮，打开详情抽屉：上半脱敏配置快照（pre 展示，旧记录显示"未存快照"空态）、下半物料清单表（归属/版本镜像/物料文件/体积），双语与暗色模式同步。设计文档：新增 `docs/数据库设计说明书.md`（概述/选型依据/存储边界、ER 关系图与表关系表、4 张表逐列逻辑结构设计表、关键设计决策（隐私边界/失败语义/并发/合并裁剪/迁移/入库时序）、存储层与 REST 接口清单、运行维护），作为论文 4.6 数据库设计与交付导师"数据库设计表"的直接素材。
+
+测试：`tests/test_store.py` +5 条（快照脱敏/原配置不动/指纹同源/列表不携带正文、物料落库与级联、损坏快照按未存展示、旧库迁移补列、/api/history/get 处理函数与路由次序断言）；新增 `tests/test_material_snapshot.py` 4 条（镜像+安装包行装配与缺料跳过、纯集群包不带安装器+目录聚合体积、异常逐段吞掉永不外抛、缺安装包架构跳过）；浏览器新增 1 条（详情抽屉：快照脱敏渲染、物料行、旧记录空态）。全量非浏览器 148 passed + 16 条已知 WSL-bash 环境失败（与改动前完全同集，无回归），浏览器 21/21。
+
+## 2026-11-29 打包端 SQLite 存储：打包记录/过程日志入库 + 配置模板管理
+
+给打包端加了本地存储层（`packerlib/store.py`，Python 标准库 `sqlite3`，零新依赖，单文件 `mw_packer.db`），落三类数据：**打包记录**（此前只是 dist/ 目录扫描，无成败/耗时/配置关联）、**打包过程日志**（此前随页面关闭即丢）、**配置模板**（此前只在浏览器 localStorage，换机即失）。中间件目录（versions.json/plugins）明确不落库：文件本身就是唯一事实来源，入库反而制造第二份要同步的目录。隐私边界与「导出配置」同口径：模板按原样保存整套配置 JSON（含服务密码）存于打包机本地；打包记录只存契约配置指纹（密码仅进带盐摘要），不落明文。
+
+记录生命周期挂在 Web worker（`start_pack_async`）与 CLI `--config` 两条入口：打包开始登记 running 行，成功回填包名/体积/SHA256/镜像数/告警数/耗时，失败（含取消）记录错误与耗时；`LoggedProgress` 代理把阶段切换/压缩文件/完成/失败同步落 `pack_log`（外键级联删除），`/api/progress` 轮询仍读原始进度对象不受影响。失败语义：写入类接口吞数据库异常仅告警——存储挂了不能影响打包；查询类抛 PackError 由 API 转 400。历史查询合并 dist/ 遗留产物（功能上线前的包标记 source=disk，恒为 success），每行带 `file_exists`（产物被手工清理时页面给 ⚠ 提示）；记录上限 200 条自动裁剪最旧。并发模型：每操作独立连接（WAL + busy_timeout 5s）+ 库级 RLock 写串行——首版用非重入 Lock 且在持锁状态下调 connect() 触发自死锁（测试套件挂死暴露），RLock 同线程重入放行修复。
+
+接口与前端：`GET /api/history`（limit/offset/status/arch/q 过滤，total 为过滤后全量数——不能在 SQL 里 LIMIT 后再数）、`GET/POST /api/templates`、`POST /api/templates/get|delete`、`POST /api/history/delete`（`/api/bundles` 原样保留）。历史抽屉升级为记录表（状态徽标 成功/失败/进行中、架构、体积、耗时 mm:ss、SHA256 短码、失败行以「项目名 · 架构」兜底、两段式删除确认——首次点变红「确认删除?」，3 秒不点自动还原）；新增「配置模板」抽屉：保存当前整套配置（名称必填 ≤64 字符、单模板 ≤512KB、同名覆盖）、一键载入回填、删除同口径两段确认。双语词条与暗色模式同步补齐，`build_webui.py` 重建 packer.html。
+
+测试：新增 `tests/test_store.py` 14 条（生命周期/失败降级——库不可用时 record_* 静默返回 None 不打断打包、历史过滤与分页、磁盘遗留合并、删除级联日志、裁剪上限、模板 CRUD 与校验、LoggedProgress 代理落库、8 线程并发写不丢行、Web 处理函数与路由源码级断言）；浏览器新增 1 条（历史/模板双抽屉：徽标渲染、status=failed 传参、两段式删除请求体、保存携带整套配置、载入回填项目名并关抽屉、空名不发请求），全套 20 条浏览器用例通过。测试里 dist/ 与库文件均按用例隔离（仓库真实 dist/ 有历史产物，不能混入统计）。
+
+## 2026-11-27 NGINX 子配置：新增 conf.d 文件并直接粘贴配置片段
+
+用户要点名两个能力：NGINX 能"新增子配置"，且"自粘贴配置片段放进该子配置里"。落成步骤 3 勾选 NGINX 后出现的「NGINX 子配置」卡片（反代向导旁）：「+ 新增子配置」逐条落行，每行一个名称 + 一个大粘贴框，内容原样进包。落位链路沿用既有 conf.d 挂载：打包写 `conf/nginx/conf/<名称>.conf` → deploy 到 `<部署目录>/nginx/conf/` → compose 已有 `./nginx/conf:/etc/nginx/conf.d` → 主配置 `include /etc/nginx/conf.d/*.conf` 启动即生效——所以零脚本改动，纯数据流打通。两个关键设计：其一，**名称收敛为单层文件名**（`[A-Za-z0-9][A-Za-z0-9._-]{0,63}`，输入带 `.conf` 后缀自动剥掉；`default` 被反代向导占用故保留），因为主配置的 include 是单层 `*.conf` glob，允许子目录会造成"配了但不生效"的静默坑；其二，**文件头带「由打包器生成」标记**，走契约三态的 overwrite 策略——重新部署自动更新，用户在服务器上手工改过（标记被抹掉）则保留原文件并附 `.packer-new`，与反代向导生成物同语义。校验（validate.py 反代段之后）：未勾选 NGINX 报错（与 proxies 同口径）、名称规则/保留名/重名(大小写不敏感)/数量≤50、内容空/含二进制/>200KB 报错、CRLF 归一 LF（跨系统粘贴 sha 稳定）、花括号不配对只提醒不阻断（注释/正则里合法花括号太多，硬错会误伤；先剥整行注释再计数，注释里的花括号不触发误报）。`nginx_extra_confs` 进契约 `_CONFIG_KEYS` 指纹，增删/改内容都触发重部署 diff（conf sha256 线双保险）。
+
+前端：卡片随 nginx 勾选显隐（与 sec-proxy 同规则）、步骤空态判定计入；`state.nginxConfs` + `buildConfig()`（全空占位行丢弃，只填一半保留给后端提示——与自定义端口行同口径）+ `applyConfig()` 归一回显；双语文案走 I18N/t()，placeholder 里的 nginx 示例片段一并翻译。测试：pytest 2 条（校验归一全矩阵 + gen/contract/指纹三元组，另加 builder 源级断言防 update 调用被删）+ 浏览器 1 条（增行/粘贴/buildConfig 断言/导入回显/空行丢弃/删行/取消勾选隐藏卡片）；另做真实打包冒烟（nginx-only 155 MB）：`myapp.conf`/`half.conf` 进包、契约条目 policy=overwrite、CRLF 已归一、坏片段出提醒。全套 144 passed（16 条 bash 用例仍为本机 WSL stub 限制）。
+
+
+
+## 2026-11-27 NGINX 新增 1.31.10 + 打包完成一键「打开本地目录」
+
+两件事：其一，NGINX 版本表登记 1.31.10（`versions.json` 三版本并存 1.31.5/1.31.8/1.31.10），物料按仓库规范落位 `warehouse/images/nginx/1.31.10/{amd64,arm64}.tar`，用 crane 从国内镜像源逐架构拉回（免守护进程，不依赖打包机 Docker）；docs/versions.json 合并目录与 versions.js 随构建重建。其二，用户点名"打完包时弹出打开本地目录，方便找到制品"——后端 `web.py` 新增 `open_output_folder()` 与 `POST /api/open_folder`：Windows 走 `os.startfile`、macOS `open`、Linux `xdg-open`，路径参数收敛为 dist/ 内的相对路径（拒绝绝对路径与 `..` 穿越段，resolve 后二次校验仍在 dist 内），服务本就只监听 127.0.0.1 且接口有 token/host 双防护，不向浏览器暴露任意路径打开能力；目录缺失、打开器失败都转 PackError 友好报错。前端三处入口共享一个 openDist 处理器：打包完成弹窗完成态出现「打开本地目录」按钮（进行中隐藏，新轮询重置），历史产物抽屉头部加常驻「打开目录」，点击 toast 反馈。测试新增 pytest 1 条（路径收敛/穿越拒绝/三平台分发/打开失败转译，monkeypatch 打开动作不真开窗口）+ 浏览器 1 条（stub api 注入完成结果走真实 poll() 分支，断言按钮显隐与两入口都以 POST {} 调 /api/open_folder，顺带验证遮罩下先关弹窗再开抽屉的真实顺序）。顺手修存量用例的环境误红：`test_ui_version_select_syncs_on_config_apply` 依赖"仓库缺 1.31.8 tar"这一会过期的前提（本机 amd64 tar 已补齐后必挂），改成与兄弟用例同口径的 `files_present` 强制判缺，不再随仓库状态漂移。16 条 bash 用例仍因本机 WSL stub 受限（历史已知，非本轮引入）。
+
+
+
+## 2026-11-12 全项目审计：稳健性修复 + 性能优化 + 可维护性收敛
+
+三个维度过了一遍全项目（打包核心 / 服务器脚本 / 前端各一路审计 + 逐项亲手复核），修掉一批真机上会咬人的问题，并全部在 10.100.11.112/113 真机验证。
+
+**稳健性（bash 4.2 / 锁 / XSS / 健壮性）**：备份与节点脚本还有三处裸 `${arr[@]}` 展开——CentOS 7 的 bash 4.2 在 `set -u` 下遇空数组即 unbound variable 中止（backup.sh 的 MYSQL/PG/MONGO_SERVICES 在"引擎开但未选服务"时会生成空数组；install_node.sh.tpl 的 HEALTH_WAIT 无兜底，与上次真机踩过的 CONTRACT_DIFF_LINES 同类），三处循环全部换 `${arr[@]+"${arr[@]}"}` 防护 + HEALTH_WAIT 渲染空占位 `("")`；restore.sh 声称与 backup.sh 共用锁但从未 `flock`，恢复与定时备份可并发抓走不一致中间态，现于真正动库前 `flock -n 9` 互斥（`list` 只读不受影响）；前端三处 `value="'+…+'"` 未过 `esc()`（端口框 ×2、外部库端口），导入恶意配置 json 即可注入属性执行脚本，全部转义；反代站点 listen 非数字时抛裸 ValueError 让 /api/preview 500，改为 PackError 友好报错。113 真机（bash 4.2.46）实测：旧式展开确以 unbound variable 复现、防护展开优雅跳过、HEALTH_WAIT 空占位正常、三模板 `bash -n` 全过。
+
+**真机新发现的存量 bug——备份轮转跨库误删**：`rotate()` 对整个服务目录按文件名字典序轮转，同容器多库时文件名以库名开头，`audite2e_*` 永远排在 `nacos_*` 前面被优先删除，"保留 N 份"实际变成只保住字典序最大的库（112 实测 audite2e 刚导出即被删）。四个引擎全部改为按库名前缀 `${DB}_*.sql.gz` 轮转，每库各自保留 N 份，pre_restore 安全备份天然不参与。
+
+**性能**：kk artifact（GB 级）与集群缓存的哈希原是 `read_bytes()` 整读进内存，改 4MB 分块流式（`_file_hash`）；集群物料校验 `_tar_valid`（全量解压扫描）一次打包最多跑 3 轮、Web 预览每次刷新都重扫，加 (大小, mtime) 缓存（补料替换后自动失效）；`/api/catalog` 全仓扫描加 2s TTL 缓存（versions.json 改写即失效）；`gen_manifest_sh` 重算 `gen_nodes`、`gen_upgrade_sh` 重读目录重载全部插件，均改为复用调用方已持有的结果；`build_summary_lines` 同请求算两遍收敛为一。前端：10 处 `JSON.parse(JSON.stringify())` 深拷贝换 `structuredClone` 回落 JSON；就绪度刷新路径上的 `movePill`（强制同步布局）加签名缓存（徽标文本未变即跳过，resize 失效）；输入防抖 120→200ms；Java/备份/反代/集群勾选触发的整块重渲染加 `withFocus` 焦点还原（键盘/读屏用户不再每次勾选掉回 body）。
+
+**可维护性**：13 个插件 compose 镜像行统一走 `svc_image(cfg, SERVICE_KEY, META)`（将来加多版本不必逐个改插件）、7 处本地 `.env` 引号函数收敛到 `util.env_quote`；manifest 里 mysql8/57 两套近似复制块参数化（基线字节级不变护航）；KRaft 集群 ID 三处维护收敛到 `util.KRAFT_CLUSTER_ID` 单一来源；插件跨服务硬依赖（promtail→loki、kibana→elasticsearch、kafka-ui→kafka）此前无校验、单选会静默出连不上的包，插件 META 声明 `requires` + validate 阻断报错；死代码清理（`gen_random_password`/`gen_nacos_token`/`add_image`/`updateSvcWarn`、CSS 旧套件样式与 `.tbtn.warn`/`.ksec`/`.krow2`、未用的 `--glass`/`--acc-h`，未定义的 `--f-sans` 引用改回 `--f-body`）；根目录 ~18GB 历史调试产物清理（tmp_e2e 的 23 个场景配置留档 backups/），`.gitignore` 补 `.pytest_cache/`。
+
+**浏览器端顺带修的交互缺陷**：多版本下拉原挂在 label 下方、恰好横跨卡片正中（`.wstep select` 的 30px 高度作用其上），点卡片中部会点进下拉而非勾选——下拉挪到底部与体积/架构徽章同行，卡片点击处理器加交互控件守卫，并新增"点卡片正中必须切换勾选"的浏览器回归用例。
+
+测试：新增单测 9 条 + 浏览器 1 条（空数组防护/占位渲染/锁次序/listen 报错/XSS 转义/插件 svc_image/依赖校验/轮转前缀），全套 120 passed（16 条 bash 依赖用例受限于本机无 bash，其行为已由 113 真机 bash 4.2 覆盖验证），浏览器 14/14；golden 基线仅 node_install 两项按预期更新（HEALTH_WAIT 防护行），其余字节级一致。真机：S5 标准包（mysql8+nacos+redis+nginx）e2e 10/10（部署/健康/备份/任意 cwd 恢复列表/重部署配置保留/卸载清理），深度审计 7/7（真实导出/持锁互斥拒绝/删库恢复回环数据回来/空数组优雅跳过），两机现场清理干净。
+
+## 2026-11-12 修复：镜像缺料的步骤归属（误记到「基础设施」）
+
+用户在预览页看到「NGINX 镜像(1.31.8)」的阻断却挂在第 1 步徽标上——镜像缺料在就绪度收集里被硬编码 `step: 1`，而版本下拉实际在「选择中间件」页，用户要在第 2 步换个版本才能消除阻断，报错却把人指去基础设施页。现按性质拆分归属：docker/compose 二进制缺料仍归步骤 1（基础设施），镜像 tar 缺料归步骤 2（携带 svc 键）；两步徽标计数、徽标 hover 明细、徽标点开的明细面板（面板按当前步骤过滤 materials 条目）三条链路同步；点明细项「定位」从无脑开物料仓库抽屉改为：镜像缺料跳到中间件页并高亮对应服务卡片（当场可换版本），二进制缺料保持原跳转。选回有物料的版本徽标即恢复。仓库事实核对：nginx 1.31.8 的 tar 确实未补料（仓库只有 1.31.5），阻断本身是真实且正确的，仅归属错。新增浏览器回归用例（强制判缺 1.31.8 → 徽标落在 #badge2 且 hover 写明 NGINX → 面板定位高亮卡片 → 换回 1.31.5 徽标恢复）。
+
+**顺带挖出的存量分叉 bug（用户第二张截图命中）**：修复后用户刷新页面，出现"下拉明明显示 1.31.5、阻断却报 1.31.8"——根因是 `init()` 先 `renderSvcGrid()` 整卡重画（下拉按默认值渲染），后 `restoreLocal()→applyConfig()` 把 state 里的 `service_versions` 灌回，而 applyConfig 只走 `renderSvcGridSync()`，该函数出于"select 选中值由 option 自持"的假设从不碰版本下拉——该假设只在用户经下拉切换时成立，导入配置/启动恢复路径全部中招（显示旧版本、state 新版本，就绪度按 state 报缺料）。修法：`renderSvcGridSync` 同步把下拉选中值对齐 `svcTag(k)`（选项存在才设置，程序赋值不触发 change 无回环）。新增浏览器回归用例（state 直改 1.31.8 + 仅 sync → 下拉必须显示 1.31.8 且徽标指向一致；state 回 1.31.5 → 下拉与阻断同时恢复），浏览器 16/16，pytest 不变（16 条 bash 用例仍为本机环境限制）。
+
+## 2026-11-12 修复：全部中间件品牌 logo 丢失（源文件被占位固化 + 构建守卫）
+
+用户发现所有服务卡片退化为字母头像。排查链：`packer_logos.js`（logo 唯一源，44KB、19 个服务的内联 SVG data URI）此前清理时被误删 → `build_webui.py` 第 69 行对缺失源**静默回退** `const LOGOS={}` 覆盖了发布文件 logos.js / docs/logos.js → 事后"从发布文件恢复源"把空占位拷回 packer_logos.js，"内容一致"校验通过（一致地空），三份文件固化成 16 字节，之后每次构建继续扩散。git 对象库/backups 全无副本（logo 文件从未提交），最终从 GitHub Pages 在线演示站（更新晚于腐化）拉回完整原始 44KB 内容，恢复源并重建，19 键（nginx/mysql/mysql57/mysql8/redis/nacos/xxljob/kafka/rabbitmq/postgres/mongodb/minio/elasticsearch/kibana/prometheus/alertmanager/grafana/loki/promtail）全部回归。三道防再犯：`build_webui.build_logos_js()` 对缺失/空占位（<1KB）源**拒绝构建**并附恢复 URL，不再静默覆盖；单测 `test_logos_source_is_real_not_placeholder` 直接校验源真实性（>1KB + 12 个关键条目），同步测试只拦"不一致"拦不住"一致地空"；`test_build_webui_refuses_empty_logo_source` 锁死构建守卫行为；浏览器用例确认卡片渲染 `<img>` 品牌 logo 且字母兜底保留。浏览器 17/17。
+
+**logo 版本核对与更新（同日追加）**：用户指出部分 logo 不是最新版。与 Simple Icons CDN 当前版逐键做路径级比对（21 键全量）：redis/nginx/mongodb/rabbitmq/kafka/minio/prometheus/grafana 路径与颜色均与当前版一致（redis 已是 2023 改标后的"R"标记，此前误判为旧版）；实际过时并替换 6 条目——postgres（原为手绘简化象 → 官方完整大象标）、elasticsearch/kibana（品牌色随 Elastic 改标更新为藏青 #005571）、mysql/mysql57/mysql8（官方色 #00758F → #4479A1）。Simple Icons 无条目的 loki/promtail/alertmanager/nacos/xxljob/kafka-ui/node-exporter 保持自绘/官方源版本。顺带确认 MySQL 的"海豚+字标"横排构图是官方 lockup 原样（path bbox 24×16.3 纵向居中），头像显小属正常。
+
+## 2026-11-11 多版本扩展到 Redis/Nacos/XXL-Job/RabbitMQ + XXL 跨版本升级 SQL
+
+多版本机制铺开到四个中间件：Redis(+8.10.3 双架构)、Nacos(+v3.3.0)、XXL-Job(+3.4.0/+3.5.0)、RabbitMQ 插件(+4.4.0-management)。两处必须跟着动的联动：其一，nacos 建表 SQL 的缓存原来是全局单份 `warehouse/sql/nacos-mysql.sql`，选 v3.3.0 会静默沿用 v3.2.4 的 schema——改成按版本分文件缓存、从所选版本的镜像 tar 提取，缺 tar 给出带版本与路径的明确报错；其二，RabbitMQ 是插件，镜像行走 META 硬编码，改成 `svc_image(cfg, ...)` 版本感知。XXL-Job 的跨版本升级做成一等能力：版本条目声明 `sql_upgrades` 累计清单（3.4.0 建索引/改列长，3.5.0 access_token 落库+title→name 改名+alarm_status 索引），随包携带，deploy.sh 三条导表路径（外部库/多机主库/本地库）在"已有表"时不再只是跳过，而是逐个幂等执行升级脚本（`mysql -f` 容忍已存在类报错），新库导完基础 schema 也补一遍索引。最关键的联动是 accessToken：3.5.0 起执行器注册凭据落在 `xxl_job_group.access_token`，打包器把 SQL 种子值(`'default_token'`)与升级脚本占位符统一替换为登记的 XXL_JOB_ACCESS_TOKEN，否则执行器注册会被拒。
+
+配套：打包机没有 Docker 时补新版本物料的新工具 `tools/fetch_images.py`（paramiko 到任意有 Docker 的服务器 `docker pull --platform` + `docker save` 经 SFTP 拉回仓库，密码走 QA_SSH_PASSWORD 环境变量，带国内镜像源重试）；版本维度全线接入 UI——物料仓库抽屉每个可选版本独立一行（默认/可选标注、就绪/缺失/体积），就绪检查与底部物料合计按所选版本判缺料与计体积（选了没补料的版本会明确阻断并带版本号），补料脚本(`missing_materials`)与卡片徽章同样跟随；`test_webui_sources_build_sync` 之前还暴露了 Redis 版本表让旧用例里"单版本服务"的样例失效——顺带换成 minio。测试新增 6 条，全套 65 passed。
+
+## 2026-11-11 通用服务多版本选择（NGINX 增加 1.31.8）
+
+用户要在 NGINX 上加 1.31.8 版本，并点名"做成有版本控制功能的，后续其他中间件也会增加多版本"——于是做成通用机制而非 nginx 专属。catalog 服务条目新增可选 `versions` 字典（键=版本号，各版本自带 images 物料路径；`tag`/`images` 保持默认版本，不声明的服务行为不变），配置新增 `service_versions`（进契约指纹，换版本触发重部署 diff），打包页多版本服务的卡片版本号变成行内下拉（阻断冒泡防误触勾选）。此前 `meta["tag"]`/`meta["images"]` 在 compose(7 处，其中 nginx 还是独立硬编码形态)/manifest/multinode(6 处)/check_warehouse 共 15 处直接消费，收敛到 util.py 的三个解析助手 `svc_version / svc_image / svc_images_rel`，全链路跟随所选版本；kafka 集群的 bitnami 特例路径不动。NGINX 目录登记 1.31.5 / 1.31.8 两个版本——1.31.8 的 tar 待补料（打包机有 Docker 时打包自动拉取，缺料有明确清单提示）。
+
+测试：4 条新用例（助手解析/选版本后 compose 与 images.txt 跟随且默认不变/非法版本报可选列表+未选服务丢弃/契约指纹变化），默认配置产物与现状一致（既有基线护航），全套 62 passed。
+
+## 2026-11-11 外部 MySQL 定时备份（mysql_ext 备份引擎）
+
+接着「MySQL 客户端」往下做：勾选客户端后，备份区出现第四个引擎**外部 MySQL**——填外部实例的地址/端口/账号/密码即可定时备份它的全部业务库（排除系统库，按库一个 .sql.gz，独立星期/时间/保留份数）。服务器上 `backup.sh` 经 `docker exec mysql_client mysqldump -h<host>` 远程导出（客户端是 host 网络容器，127.0.0.1 直达本机），密码以 600 权限存于 backup.conf；`restore.sh` 新增 `mysql_ext` 分支，恢复前安全备份后导回原实例，运行检查对象自动换成 mysql_client。实现上沿用既有引擎链路：`backup_crons`/`gen_backup_conf`/validate 校验/BACKUP_CRONS crontab 全部按引擎键泛化，唯一要绕的坑是 `mysql_client` 不能进 `DB_BACKUP_SERVICES`——`s.startswith("mysql")` 会把客户端容器名混进本地引擎的 MYSQL_SERVICES 数组。连接信息存引擎字典内（contract 自动纳入 diff 指纹），校验复用外部库凭证的 USERNAME_RE/PASSWORD_RE 规则；未勾客户端时启用沿既有口径警告并忽略。
+
+测试：`test_packer.py` 新增 4 条（全链路字段保留/backup.conf/BACKUP_CRONS、未勾客户端忽略、连接信息五类非法值报错、backup.sh 与 restore.sh 分支齐备），`test_restore_default_backup_dir_is_current` 的安全备份计数 3→4；打包冒烟验证包内产物齐全。
+
+## 2026-11-11 新增「MySQL 客户端」：只装连接工具，不装数据库
+
+需求来源：有的服务器只需要 `mysql` 命令连（远程）数据库，不需要也不想让工具在上面跑一个完整的 MySQL 实例。做成第 21 个插件 `plugins/mysql_client.py`（数据库分类新卡片「MySQL 客户端」，就排在 MySQL 8.0/5.7 旁边）：不勾服务端、不配端口映射（host 网络容器映射端口会被 compose 拒绝，`validate.py` 显式报错提示）、不要求 MySQL root 密码；部署的是一个 host 网络的常驻轻容器（`sleep infinity`，无数据卷，manifest 也不登记 data/log 目录）。镜像复用 MySQL 8.0 服务端同一份 tar（8.0 客户端兼容连 5.7/8.0），为此 `gen_images_txt` 按仓库路径去重——mysql8 与客户端同勾时 780 MB 的 tar 只进包一次；`resolve_db` 让客户端勾选时也填 `MYSQL_CLIENT_IMG`，Nacos/XXL-Job 外部库导表直接复用，不再依赖隐藏副作用。`deploy.sh` 新增 `install_mysql_client_shims`：往 `/usr/local/bin` 装 `mysql`/`mysqldump` 包装命令（交互 `-it`、管道自动降级 `-i`；带 `mw-mysql-client` 标记，系统已有同名命令不覆盖只告警），`uninstall.sh` 卸载时只清理本工具装的包装。
+
+测试：`test_packer.py` 新增 10 条（插件注册、单勾校验/compose 形态、端口映射拒绝、镜像去重三场景、外部库不重复带镜像、manifest 登记、摘要、deploy.sh shim 生命周期跑真 bash：安装/幂等/不覆盖系统命令），打包冒烟（mysql8 + mysql_client + nacos 外部库）产出 883 MB 包，包内 compose/manifest/images.txt/.env/deploy.sh/uninstall.sh 逐项核对通过。
+
+顺手修了一个用户当天就撞上的静态页缺陷：`packer.html` 在 `file://` 双击直开时 LOGO 全部退化成字母头像——11/06 前端把 logo 从内联改为外链 `<script src="logos.js">` 后，只有 `docs/`（Pages 部署目录）手工放了 logos.js，根目录一直缺这个文件，`build_webui.py` 也从不生成它（在线模式走 `/logos.js` 路由所以没暴露）。现在 build_webui 把 `packer_logos.js` 同步为根目录与 docs/ 两份 `logos.js` 并纳入 `--check` 校验，`test_docs_static_site_packer_html_sync` 加了根目录守护；顺带把过期的 `versions.js`/`docs\versions.js` 重建出来（双击页面的静态目录此前也没有 mysql_client 卡片），plugins/README 步骤 4 补上 build_webui 这一步。在线模式（python packer.py）实测 21 枚 LOGO、39 处引用全部正常加载。
+
+## 2026-11-11 密码强度提示错一位
+
+用户截图发现：Nacos 密码条上是「强」，下面提示却是「≥8 位, 建议 12 位以上…」；XXL-Job/Redis 只是「良好」，提示却写「符合推荐强度」。条与标签的打分（`pwStrength`）一直是对的，错的是提示行——`strRule(s)` 用 `[strRule1..strRule4][s]` 取文案，数组 0 起始而 s 取 1..4，整体错一位：良好(3)拿到 strRule4「符合推荐强度」，强(4)越界 undefined 又回退成 strRule1 的弱级建议。改成 `[s-1]` 并加注释说明。`test_ui_browser.py` 新增 `test_ui_password_strength_hint_matches_level`：切到第 4 步，对 强/良好/弱 三档真实 fill 输入，断言条标签、提示文案、标红三者同源一致；全套 13 个浏览器用例通过。
+
 ## 2026-11-06 发版 v1.4.0
 
 从 10-15 到现在这一批改动一起发了 v1.4.0：契约化、前端重做、启动零依赖、几轮真机与浏览器走查。

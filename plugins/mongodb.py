@@ -6,6 +6,8 @@ MongoDB 中间件插件 (稳定版 8.0.x, 带内置 root 账号)
   warehouse/images/mongodb/8.0.30/amd64.tar
   warehouse/images/mongodb/8.0.30/arm64.tar
 """
+from packerlib.util import svc_image, env_quote
+
 SERVICE_KEY = "mongodb"
 
 META = {
@@ -55,19 +57,16 @@ def compose_block(cfg, ports, ctx):
     networks:
       - app-network""" % {
         "svc": SERVICE_KEY,
-        "image": "%s:%s" % (META["image"], META["tag"]),
+        "image": svc_image(cfg, SERVICE_KEY, META),
         "port": ports["mongo"],
         "extra_ports": ctx["extra_ports_lines"](SERVICE_KEY),
     }
 
 
 def env_lines(cfg, ports, ctx):
-    def q(v):
-        v = str(v)
-        return '"%s"' % v if ("#" in v or " " in v) else v
     return [
-        "MONGO_INITDB_ROOT_USERNAME=%s" % q(ctx["secrets"].get("MONGO_INITDB_ROOT_USERNAME", "")),
-        "MONGO_INITDB_ROOT_PASSWORD=%s" % q(ctx["secrets"].get("MONGO_INITDB_ROOT_PASSWORD", "")),
+        "MONGO_INITDB_ROOT_USERNAME=%s" % env_quote(ctx["secrets"].get("MONGO_INITDB_ROOT_USERNAME", "")),
+        "MONGO_INITDB_ROOT_PASSWORD=%s" % env_quote(ctx["secrets"].get("MONGO_INITDB_ROOT_PASSWORD", "")),
     ]
 
 

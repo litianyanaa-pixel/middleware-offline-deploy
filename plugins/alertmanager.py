@@ -10,6 +10,8 @@ Alertmanager 告警插件 (对接 Prometheus 告警, webhook 通知)
 Webhook 地址支持: 企业微信机器人 / 钉钉机器人(需 prometheus-webhook-dingtalk 适配)
 或任意能接收 JSON POST 的自建服务
 """
+from packerlib.util import svc_image
+
 SERVICE_KEY = "alertmanager"
 
 META = {
@@ -58,7 +60,7 @@ def compose_block(cfg, ports, ctx):
     networks:
       - app-network""" % {
         "svc": SERVICE_KEY,
-        "image": "%s:%s" % (META["image"], META["tag"]),
+        "image": svc_image(cfg, SERVICE_KEY, META),
         "port": ports["am"],
         "extra_ports": ctx["extra_ports_lines"](SERVICE_KEY),
     }

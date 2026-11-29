@@ -6,6 +6,8 @@ Prometheus 中间件插件 (监控采集, 自带默认抓取配置)
   warehouse/images/prometheus/v3.14.0/amd64.tar
   warehouse/images/prometheus/v3.14.0/arm64.tar
 """
+from packerlib.util import svc_image
+
 SERVICE_KEY = "prometheus"
 
 META = {
@@ -56,7 +58,7 @@ def compose_block(cfg, ports, ctx):
     networks:
       - app-network""" % {
         "svc": SERVICE_KEY,
-        "image": "%s:%s" % (META["image"], META["tag"]),
+        "image": svc_image(cfg, SERVICE_KEY, META),
         "port": ports["prom"],
         "extra_ports": ctx["extra_ports_lines"](SERVICE_KEY),
         "cfg_mount": cfg_mount,

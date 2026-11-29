@@ -4,6 +4,7 @@ import argparse
 import json
 import logging
 import sys
+import time
 from pathlib import Path
 
 from .catalog import load_catalog
@@ -88,7 +89,26 @@ def main():
         if args.config:
             cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
             catalog = load_catalog()
-            result = pack(cfg, catalog, out_dir=args.out, progress=LogProgress())
+            # CLI 打包同样落库留痕(与 Web 打包共用 store; 存储异常不影响打包)
+            from . import store
+            pack_id = store.record_start(cfg)
+            prog = LogProgress()
+            if pack_id:
+                prog = store.LoggedProgress(prog, pack_id)
+            t0 = time.time()
+            try:
+                result = pack(cfg, catalog, out_dir=args.out, progress=prog)
+            except Exception as e:
+                if pack_id:
+                    store.record_fail(pack_id, str(e), time.time() - t0)
+                raise
+            if pack_id:
+                store.record_finish(pack_id, result, time.time() - t0)
+                try:   # 物料快照与 Web 端同口径; 失败不影响 CLI 打包结果
+                    from .manifest import material_snapshot
+                    store.record_materials(pack_id, material_snapshot(cfg, catalog))
+                except Exception as e:
+                    log.warning("物料快照写入失败(不影响打包): %s", e)
             for w in result["warnings"]:
                 log.warning("%s", tr(w, args.lang))
             log.info("产物: %s (%s MB)|Output: %s (%s MB)", result["path"], result["size_mb"], result["path"], result["size_mb"])

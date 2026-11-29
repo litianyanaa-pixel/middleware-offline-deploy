@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
-"""通用工具: 错误类型 / shell 转义 / 双语文案 / 校验正则 / 密码生成 / 多机拓扑判定"""
-import base64
+"""通用工具: 错误类型 / shell 转义 / 双语文案 / 校验正则 / 多机拓扑判定"""
 import re
 
 
@@ -51,6 +50,42 @@ def proxysql_name(cfg, svc):
     return "proxysql" if len(on) <= 1 else "proxysql-" + svc
 
 
+# ---------------------------------------------------------------- 服务多版本解析
+# catalog 服务条目可选带 "versions": {"<版本>": {"images": {arch: relpath, ...}, ...}};
+# tag/images 始终是默认版本。cfg["service_versions"] 记录用户选择(validate 规范化)。
+# 没有 versions 的服务行为与从前完全一致。
+
+def svc_version(cfg, svc, meta):
+    """服务最终生效的镜像版本号: 用户选择了该服务 versions 中的版本则用之, 否则目录默认 tag"""
+    versions = meta.get("versions") or {}
+    chosen = (cfg.get("service_versions") or {}).get(svc)
+    if chosen is not None and str(chosen) in versions:
+        return str(chosen)
+    return str(meta.get("tag") or "")
+
+
+def svc_image(cfg, svc, meta):
+    """镜像短名:版本 (compose image 行 / images.txt 短名统一走这里)"""
+    return "%s:%s" % (meta["image"], svc_version(cfg, svc, meta))
+
+
+def svc_images_rel(cfg, svc, meta, arch):
+    """仓库镜像 tar 相对路径: 所选版本声明了自己的 images 则用之, 否则目录默认"""
+    versions = meta.get("versions") or {}
+    chosen = svc_version(cfg, svc, meta)
+    imgs = (versions.get(chosen) or {}).get("images") or {}
+    if imgs.get(arch):
+        return imgs[arch]
+    return (meta.get("images") or {}).get(arch)
+
+
+def svc_sql_upgrades(cfg, svc, meta):
+    """所选版本声明的 SQL 升级脚本(累计列表, 按声明顺序执行); 无声明返回空列表"""
+    versions = meta.get("versions") or {}
+    chosen = svc_version(cfg, svc, meta)
+    return list((versions.get(chosen) or {}).get("sql_upgrades") or [])
+
+
 def tr(text, lang="zh"):
     """双语约定: 文案写作 "中文|English", 按 lang 取半边; 无竖线时原样返回"""
     s = str(text)
@@ -88,12 +123,6 @@ LINUX_PATH_RE = re.compile(r"^/[A-Za-z0-9_./-]*$")
 MIRROR_RE = re.compile(r"^https?://[A-Za-z0-9_.:/-]+$")
 
 
-def gen_random_password(length=16):
-    import secrets
-    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789@#%*+=_."
-    return "".join(secrets.choice(alphabet) for _ in range(length))
-
-
-def gen_nacos_token():
-    import secrets
-    return "SecretKey" + base64.b64encode(secrets.token_bytes(48)).decode()
+# Kafka KRaft 集群 ID: 单机 3 节点集群(plugins/kafka.py)与多机 broker(multinode.py)共用,
+# 同一 ID 才算同一个集群 — 单一来源, 改动只需改这里
+KRAFT_CLUSTER_ID = "iZWRiSqjZAlYwlKEqHFQWI"
