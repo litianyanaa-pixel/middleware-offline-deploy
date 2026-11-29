@@ -1434,6 +1434,26 @@
         "amd64": "warehouse/images/nginx/1.31.5/amd64.tar",
         "arm64": "warehouse/images/nginx/1.31.5/arm64.tar"
       },
+      "versions": {
+        "1.31.5": {
+          "images": {
+            "amd64": "warehouse/images/nginx/1.31.5/amd64.tar",
+            "arm64": "warehouse/images/nginx/1.31.5/arm64.tar"
+          }
+        },
+        "1.31.8": {
+          "images": {
+            "amd64": "warehouse/images/nginx/1.31.8/amd64.tar",
+            "arm64": "warehouse/images/nginx/1.31.8/arm64.tar"
+          }
+        },
+        "1.31.10": {
+          "images": {
+            "amd64": "warehouse/images/nginx/1.31.10/amd64.tar",
+            "arm64": "warehouse/images/nginx/1.31.10/arm64.tar"
+          }
+        }
+      },
       "ports": [
         {
           "key": "nginx_http",
@@ -1517,6 +1537,20 @@
         "amd64": "warehouse/images/redis/8.8.2/amd64.tar",
         "arm64": "warehouse/images/redis/8.8.2/arm64.tar"
       },
+      "versions": {
+        "8.8.2": {
+          "images": {
+            "amd64": "warehouse/images/redis/8.8.2/amd64.tar",
+            "arm64": "warehouse/images/redis/8.8.2/arm64.tar"
+          }
+        },
+        "8.10.3": {
+          "images": {
+            "amd64": "warehouse/images/redis/8.10.3/amd64.tar",
+            "arm64": "warehouse/images/redis/8.10.3/arm64.tar"
+          }
+        }
+      },
       "ports": [
         {
           "key": "redis",
@@ -1541,6 +1575,20 @@
       "images": {
         "amd64": "warehouse/images/nacos/v3.2.4/amd64.tar",
         "arm64": "warehouse/images/nacos/v3.2.4/arm64.tar"
+      },
+      "versions": {
+        "v3.2.4": {
+          "images": {
+            "amd64": "warehouse/images/nacos/v3.2.4/amd64.tar",
+            "arm64": "warehouse/images/nacos/v3.2.4/arm64.tar"
+          }
+        },
+        "v3.3.0": {
+          "images": {
+            "amd64": "warehouse/images/nacos/v3.3.0/amd64.tar",
+            "arm64": "warehouse/images/nacos/v3.3.0/arm64.tar"
+          }
+        }
       },
       "ports": [
         {
@@ -1578,6 +1626,34 @@
       "images": {
         "amd64": "warehouse/images/xxl-job/3.3.0/amd64.tar",
         "arm64": "warehouse/images/xxl-job/3.3.0/arm64.tar"
+      },
+      "versions": {
+        "3.3.0": {
+          "images": {
+            "amd64": "warehouse/images/xxl-job/3.3.0/amd64.tar",
+            "arm64": "warehouse/images/xxl-job/3.3.0/arm64.tar"
+          }
+        },
+        "3.4.0": {
+          "images": {
+            "amd64": "warehouse/images/xxl-job/3.4.0/amd64.tar",
+            "arm64": "warehouse/images/xxl-job/3.4.0/arm64.tar"
+          },
+          "sql_upgrades": [
+            "sql/xxl-job-upgrade-3.4.0.sql"
+          ]
+        },
+        "3.5.0": {
+          "images": {
+            "amd64": "warehouse/images/xxl-job/3.5.0/amd64.tar",
+            "arm64": "warehouse/images/xxl-job/3.5.0/arm64.tar"
+          },
+          "sql_upgrades": [
+            "sql/xxl-job-upgrade-3.4.0.sql",
+            "sql/xxl-job-upgrade-3.5.0.sql"
+          ],
+          "health_path": "/"
+        }
       },
       "ports": [
         {
@@ -1826,6 +1902,9 @@
           "secret": true
         }
       ],
+      "requires": [
+        "kafka"
+      ],
       "note": "需与 Kafka 同选; 自动连接 kafka:9092, 控制台带登录鉴权, 浏览器打开 http://ip:18092",
       "is_plugin": true
     },
@@ -1853,6 +1932,9 @@
         }
       ],
       "secrets": [],
+      "requires": [
+        "elasticsearch"
+      ],
       "note": "版本必须与 Elasticsearch 完全一致; 服务账号 kibana_system 由部署脚本自动启用, 浏览器登录账号 elastic / ELASTIC_PASSWORD",
       "is_plugin": true
     },
@@ -1927,6 +2009,26 @@
         }
       ],
       "note": "root 账号仅在数据目录首次初始化时生效; 连接串 mongodb://<user>:<pwd>@ip:27017",
+      "is_plugin": true
+    },
+    "mysql_client": {
+      "cat": "db",
+      "label": "MySQL 客户端|MySQL Client",
+      "image": "mysql",
+      "tag": "8.0.46",
+      "color": "#00758f",
+      "data_dir": "",
+      "supported_arch": [
+        "amd64",
+        "arm64"
+      ],
+      "images": {
+        "amd64": "warehouse/images/mysql/8.0.46/amd64.tar",
+        "arm64": "warehouse/images/mysql/8.0.46/arm64.tar"
+      },
+      "ports": [],
+      "secrets": [],
+      "note": "仅安装 mysql/mysqldump 命令行客户端, 不部署数据库服务端; 可连接 5.7/8.0 的 MySQL|Client-only mysql/mysqldump CLI, no database server; connects to MySQL 5.7/8.0",
       "is_plugin": true
     },
     "node-exporter": {
@@ -2037,6 +2139,9 @@
       },
       "ports": [],
       "secrets": [],
+      "requires": [
+        "loki"
+      ],
       "note": "需与 Loki 同选; 读取 /var/lib/docker/containers 日志(需 json-file 驱动, daemon.json 已配置)",
       "is_plugin": true
     },
@@ -2054,6 +2159,20 @@
       "images": {
         "amd64": "warehouse/images/rabbitmq/4.3.5-management/amd64.tar",
         "arm64": "warehouse/images/rabbitmq/4.3.5-management/arm64.tar"
+      },
+      "versions": {
+        "4.3.5-management": {
+          "images": {
+            "amd64": "warehouse/images/rabbitmq/4.3.5-management/amd64.tar",
+            "arm64": "warehouse/images/rabbitmq/4.3.5-management/arm64.tar"
+          }
+        },
+        "4.4.0-management": {
+          "images": {
+            "amd64": "warehouse/images/rabbitmq/4.4.0-management/amd64.tar",
+            "arm64": "warehouse/images/rabbitmq/4.4.0-management/arm64.tar"
+          }
+        }
       },
       "ports": [
         {

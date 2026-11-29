@@ -162,6 +162,20 @@ cd xxx-offline
 
   <section>
     <h2>最近更新</h2>
+    <div class="sub">2026-11-29</div>
+    <div class="feats">
+      <div class="feat"><b>打包记录落库</b><p>打包历史、过程日志与配置模板进本地 SQLite（单文件 mw_packer.db，零依赖零服务）：失败的打包也留得住配置现场，历史抽屉按状态/架构/名称过滤，保留最近 200 条自动裁剪。</p></div>
+      <div class="feat"><b>配置快照 · 物料快照</b><p>每条记录可点「详情」：上半回看当时的完整配置（密码自动打码，明文不落库），下半逐项列出本包用到的镜像 tar / 安装包 / 集群物料（含体积与摘要），回答"这个包是用什么、哪些文件打出来的"。</p></div>
+      <div class="feat"><b>NGINX 子配置 + 一键开目录</b><p>勾选 NGINX 后可新增多个子配置文件、直接粘贴配置片段（server / upstream / location），重新部署自动更新、手工改动不覆盖；NGINX 版本表新增 1.31.10；打包完成一键打开产物所在目录。</p></div>
+      <div class="feat"><b>全项目审计</b><p>稳健性（旧版 bash 空数组防护、备份恢复文件锁、XSS 转义）、性能（大面积毛玻璃降级治卡顿、物料校验与目录缓存）、可维护性（插件跨服务依赖校验、死代码清理）三轮全项目体检逐项修复。</p></div>
+    </div>
+    <div class="note" style="margin-top:14px">
+      完整记录见 <a href="https://github.com/litianyanaa-pixel/middleware-offline-deploy/blob/main/CHANGELOG.md" target="_blank">CHANGELOG</a>。
+    </div>
+  </section>
+
+  <section>
+    <h2>往期更新</h2>
     <div class="sub">v1.4.0 · 2026-11-06</div>
     <div class="feats">
       <div class="feat"><b>包内契约</b><p>部署内容、配置覆盖策略、镜像指纹随包写入 manifest.json。重部署前 deploy.sh 会打印变更清单，支持 --dry-run 和机器可读的部署报告。</p></div>
