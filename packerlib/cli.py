@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from .catalog import load_catalog
-from .builder import pack
+from .builder import cfg_for_record, pack
 from .paths import PLUGINS_DIR, log
 from .progress import LogProgress
 from .util import PackError, tr
@@ -91,7 +91,7 @@ def main():
             catalog = load_catalog()
             # CLI 打包同样落库留痕(与 Web 打包共用 store; 存储异常不影响打包)
             from . import store
-            pack_id = store.record_start(cfg)
+            pack_id = store.record_start(cfg_for_record(cfg, catalog))
             prog = LogProgress()
             if pack_id:
                 prog = store.LoggedProgress(prog, pack_id)

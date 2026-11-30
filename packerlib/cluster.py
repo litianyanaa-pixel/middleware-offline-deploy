@@ -522,7 +522,7 @@ def cluster_materials(cfg, catalog):
             # kk upgrade --all 的二进制阶段按目标版本 manifest 取全套组件(kube/crictl/helm/
             # etcd/cni/containerd/runc), 而基础包缓存是部署版本的组件(如 helm v3.12.1):
             # 目标版本换了 minor 组件版本就对不上, 必须整套随包由 upgrade-cluster.sh 铺进
-            # kk 缓存(真机 v1.28.15->v1.29.15 首测先后踩坑 crictl v1.29.0 与 helm v3.13.3 缺失)
+            # kk 缓存(真机 v1.28.15->v1.34.11 首测先后踩坑 crictl v1.34.0 与 helm v3.18.5 缺失)
             up_comps = ((ccat["versions"].get(up_to) or {}).get("components") or {})
             for key, comp in up_comps.items():
                 if key == "kube":

@@ -43,6 +43,10 @@ _INITED = False
 # 超出自动裁剪最旧的, 避免长期使用后无界增长
 HISTORY_KEEP = 200
 TEMPLATE_MAX_BYTES = 512 * 1024   # 单个模板配置体积上限(整套配置 JSON 远小于此)
+# 库结构代数(PRAGMA user_version): v3 = 首启预置常用配置模板; v4 = 历史配置快照
+# 按所选服务裁剪(旧记录存的是浏览器整套表单状态, 端口/密码键远超实际所用)。
+# 只在该值以下时执行一次, 用户此后删掉种子模板不会被重新灌回
+SEED_VERSION = 4
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS pack_record (
@@ -108,6 +112,35 @@ def _now():
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _normalize_snapshots(conn):
+    """一次性迁移(v3→v4): 早期打包记录的配置快照存的是浏览器整套表单状态,
+    端口/密码键远超本次实际所用(只勾 nginx 也会带上全部 21 个密码键), 回看时
+    徒增困惑。这里按当前打包器口径逐条重写为规范化后的生效参数(与 record_start
+    新行为一致); 校验不过/目录缺失的行保留原文不动。任何失败只告警, 不挡建库。"""
+    try:
+        from .catalog import load_catalog
+        from .validate import validate_config
+        catalog = load_catalog()
+        rows = conn.execute(
+            "SELECT id, config_json FROM pack_record WHERE config_json != ''").fetchall()
+        fixed = 0
+        for r in rows:
+            try:
+                norm, _warns = validate_config(dict(json.loads(r["config_json"])), catalog)
+                conn.execute(
+                    "UPDATE pack_record SET config_json=?, config_sha=? WHERE id=?",
+                    (json.dumps(mask_secrets(norm), ensure_ascii=False),
+                     canonical_config_sha(norm), r["id"]))
+                fixed += 1
+            except Exception:   # 单条损坏/非法配置: 保留原文, 不影响其余记录
+                continue
+        conn.commit()
+        if fixed:
+            log.info("已按所选服务裁剪 %d 条历史打包记录的配置快照", fixed)
+    except Exception as e:   # noqa: BLE001 - 迁移是锦上添花, 不能挡住建库与打包
+        log.warning("历史配置快照迁移失败(不影响使用): %s", e)
+
+
 def connect():
     """独立连接(WAL + 忙等 5s), 首次使用自动建表; 调用方负责 close"""
     conn = sqlite3.connect(DB_PATH, timeout=5)
@@ -125,6 +158,14 @@ def connect():
                 cols = {r["name"] for r in conn.execute("PRAGMA table_info(pack_record)")}
                 if cols and "config_json" not in cols:
                     conn.execute("ALTER TABLE pack_record ADD COLUMN config_json TEXT NOT NULL DEFAULT ''")
+                # 一次性数据迁移(SEED_VERSION 门控): 种子模板灌入 + 历史快照裁剪,
+                # 现有同名模板不覆盖, 各段失败只告警
+                uv = conn.execute("PRAGMA user_version").fetchone()[0]
+                if uv < SEED_VERSION:
+                    from .seed_templates import seed_templates
+                    seed_templates(conn)
+                    _normalize_snapshots(conn)
+                    conn.execute("PRAGMA user_version=%d" % SEED_VERSION)
                 conn.commit()
                 _INITED = True
     return conn

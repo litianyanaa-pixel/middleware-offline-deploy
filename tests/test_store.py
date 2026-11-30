@@ -15,9 +15,12 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from packerlib import store  # noqa: E402
+from packerlib.builder import cfg_for_record  # noqa: E402
+from packerlib.catalog import load_catalog  # noqa: E402
 from packerlib.contract import canonical_config_sha  # noqa: E402
 from packerlib.progress import PackProgress  # noqa: E402
 from packerlib.util import PackError  # noqa: E402
+from packerlib.validate import validate_config  # noqa: E402
 from packerlib import web as packer_web  # noqa: E402
 
 
@@ -139,6 +142,30 @@ def test_record_get_corrupt_snapshot_and_missing():
         store.record_get(424242)
 
 
+def test_record_snapshot_trimmed_to_services():
+    """入库配置先经 cfg_for_record 规范化(打包入口同口径): 只勾 nginx 时快照
+    只留 nginx 的端口、密码键为空 —— 浏览器表单攒下的其他服务默认值不入库"""
+    catalog = load_catalog()
+    nginx_keys = {p["key"] for p in catalog["services"]["nginx"]["ports"]}
+    cfg = _cfg(services=["nginx"],
+               ports={"nginx_http": "80", "mysql8": "13307", "redis": "16379",
+                      "kafka": "19092"},
+               secrets={"MYSQL_ROOT_PASSWORD": "S3cretPW!", "REDIS_PASSWORD": "p",
+                        "KAFKA_PASSWORD": "x"})
+    pid = store.record_start(cfg_for_record(cfg, catalog))
+    snap = store.record_get(pid)["config"]
+    assert snap["services"] == ["nginx"]
+    assert set(snap["ports"]) == nginx_keys
+    assert snap["secrets"] == {}   # nginx 不涉及任何密码键
+    # 指纹按规范化后的配置计算, 与包内 contract 同口径
+    norm, _w = validate_config(dict(cfg), catalog)
+    row = store.history()["records"][0]
+    assert row["config_sha"] == canonical_config_sha(norm)
+    # 校验不过的配置原样入库: 失败的打包留原始提交才好排查
+    bad = _cfg(ports={"nginx_http": "abc"})
+    assert cfg_for_record(bad, catalog) is bad
+
+
 def test_old_db_without_config_json_migrates(tmp_path):
     """旧库(v1 无 config_json 列)首连自动 ALTER 补列: 旧行可读(config=None), 新写入带快照"""
     import sqlite3
@@ -163,6 +190,42 @@ def test_old_db_without_config_json_migrates(tmp_path):
     assert d["project"] == "legacy" and d["config"] is None
     assert store.record_start(_cfg()) == 2
     assert store.record_get(2)["config"]["project"] == "demo"
+
+
+def test_snapshot_migration_trims_history(tmp_path):
+    """v3 旧库升级(v4): 历史配置快照按所选服务裁剪, 损坏行保留原文不动"""
+    import json
+    p = tmp_path / "old.db"
+    store.set_db_path(p)
+    store.connect().close()   # 先建库到当前版本
+    bloated = {"project": "maotiao", "arch": "amd64", "lang": "zh",
+               "services": ["nginx"], "cluster": {"enabled": False},
+               "ports": {"nginx_http": 80, "mysql8": 13307, "redis": 16379},
+               "secrets": {"MYSQL_ROOT_PASSWORD": "******", "REDIS_PASSWORD": "******"}}
+    with store._LOCK:
+        conn = store.connect()
+        try:
+            conn.execute(
+                "INSERT INTO pack_record(project, arch, services, config_json,"
+                " config_sha, status, created_at) VALUES (?,?,?,?,?,?,?)",
+                ("maotiao", "amd64", "[\"nginx\"]", json.dumps(bloated, ensure_ascii=False),
+                 "", "success", "2026-11-29 17:53:08"))
+            conn.execute(
+                "INSERT INTO pack_record(project, arch, services, config_json,"
+                " config_sha, status, created_at) VALUES (?,?,?,?,?,?,?)",
+                ("broken", "amd64", "[]", "not-json", "", "failed", "2026-11-29 17:52:00"))
+            conn.execute("PRAGMA user_version=3")   # 回拨版本号模拟旧库
+            conn.commit()
+        finally:
+            conn.close()
+    store.set_db_path(p)   # 复位初始化标记重走 init -> 触发迁移
+    d = store.record_get(1)
+    catalog = load_catalog()
+    assert set(d["config"]["ports"]) == {pk["key"] for pk in catalog["services"]["nginx"]["ports"]}
+    assert d["config"]["secrets"] == {}
+    norm, _w = validate_config(dict(bloated), catalog)
+    assert d["config_sha"] == canonical_config_sha(norm)
+    assert store.record_get(2)["config"] is None   # not-json: 保留原文, 按「未存」展示
 
 
 def test_record_start_survives_broken_db(tmp_path):
@@ -294,7 +357,37 @@ def test_logged_progress_logs_stages_and_finish():
 
 # ---------------------------------------------------------------- 配置模板
 
+def _clear_seeds():
+    """首启预置模板是种子数据, 模板用例只关心自己保存的行, 先清场"""
+    for t in store.template_list():
+        store.template_delete(t["id"])
+
+
+def test_seed_templates_builtin():
+    """首启灌入常用配置模板: 数量/内容口径/删除后不复活(只写一次)"""
+    lst = store.template_list()
+    assert len(lst) >= 5
+    names = {t["name"] for t in lst}
+    assert any("常用后端栈" in n for n in names)
+    assert any("最小验证包" in n for n in names)
+    # 种子配置: 密码一律留空(不夹带明文密码), 端口取自目录默认值
+    by_name = {t["name"]: t for t in lst}
+    cfg = store.template_get(by_name["常用后端栈 · MySQL+Redis+Nacos+XXL-Job"]["id"])["config"]
+    assert cfg["secrets"] == {}
+    assert cfg["services"] == ["mysql8", "redis", "nacos", "xxljob"]
+    assert cfg["ports"]["mysql8"] == 13307 and cfg["ports"]["redis"] == 16379
+    assert cfg["db"]["nacos"] == {"mode": "local", "local_svc": "mysql8", "schema": "nacos"}
+    # 用户删光模板后模拟重启(复位建表标记重走 init): 种子不复活
+    _clear_seeds()
+    assert store.template_list() == []
+    path = store.DB_PATH
+    store.set_db_path(path)
+    store.connect().close()
+    assert store.template_list() == []
+
+
 def test_template_crud_and_upsert():
+    _clear_seeds()
     cfg = _cfg()
     tid = store.template_save("门户生产", cfg, "第一次")
     assert tid >= 1
@@ -351,19 +444,27 @@ def test_web_history_response_param_parsing(tmp_path):
 
 
 def test_web_template_and_history_handlers():
-    body = {"name": "tpl-a", "remark": "r", "config": _cfg()}
-    r = packer_web.template_save_request(body)
+    catalog = load_catalog()
+    body = {"name": "tpl-a", "remark": "r",
+            "config": _cfg(services=["nginx"],
+                           ports={"nginx_http": "80", "redis": "16379"},
+                           secrets={"REDIS_PASSWORD": "p"})}
+    r = packer_web.template_save_request(body, catalog)
     assert isinstance(r["id"], int)
     full = packer_web.template_get_request({"id": r["id"]})
     assert full["name"] == "tpl-a" and full["config"]["project"] == "demo"
+    # 模板入库同样按所选服务裁剪: 只留 nginx 的端口, 其他服务密码不带
+    assert set(full["config"]["ports"]) == {
+        p["key"] for p in catalog["services"]["nginx"]["ports"]}
+    assert full["config"]["secrets"] == {}
     assert packer_web.template_delete_request({"id": r["id"]}) == {"ok": True}
     with pytest.raises(PackError):
         packer_web.template_get_request({"id": 424242})
     # 坏请求体: 缺 name/缺 config
     with pytest.raises(PackError):
-        packer_web.template_save_request({"name": "", "config": {}})
+        packer_web.template_save_request({"name": "", "config": {}}, catalog)
     with pytest.raises(PackError):
-        packer_web.template_save_request({"name": "only-name"})
+        packer_web.template_save_request({"name": "only-name"}, catalog)
     # 打包记录删除接口
     pid = store.record_start(_cfg())
     assert packer_web.history_delete_request({"id": pid}) == {"ok": True}

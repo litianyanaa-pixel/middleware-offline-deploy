@@ -338,7 +338,8 @@
   .dw-wrap{position:fixed;inset:0;z-index:80}
   .dw-wrap.hidden{display:none}
   .dw-mask{position:absolute;inset:0;background:rgba(29,29,31,.32);backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px);animation:toastin .25s}
-  .dw{position:absolute;top:0;right:0;bottom:0;width:min(680px,94vw);display:flex;flex-direction:column;
+  /* 860px: 历史表 8 列整表放下(680px 时代必然溢出, 用户得拉全抽屉底部的横向滚动条) */
+  .dw{position:absolute;top:0;right:0;bottom:0;width:min(860px,96vw);display:flex;flex-direction:column;
     background:rgba(255,255,255,.88);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
     border-left:1px solid rgba(255,255,255,.75);box-shadow:-24px 0 60px rgba(29,29,31,.18);
     animation:dwin .38s var(--spring)}
@@ -350,10 +351,19 @@
   @keyframes dwmaskout{from{opacity:1}to{opacity:0}}
   .dw-head{display:flex;align-items:center;gap:10px;padding:15px 20px;border-bottom:1px solid var(--line)}
   .dw-head>b{font-size:14.5px;flex:none}
-  .dw-head .hint{flex:1;text-align:right}
+  .dw-head .hint{flex:1;min-width:0;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .dw-x{flex:none;border:1px solid rgba(29,29,31,.1);background:rgba(255,255,255,.7);width:30px;height:30px;border-radius:50%;font-size:16px;line-height:1;cursor:pointer;color:var(--txt2);transition:all .2s var(--spring)}
   .dw-x:hover{background:#fff;color:var(--txt);transform:rotate(90deg)}
   .dw-body{flex:1;overflow:auto;padding:16px 20px 24px}
+  /* 抽屉内表格紧凑化: 历史表 8 列(含双按钮操作列), 默认 th/td 距放下 */
+  .dw table{font-size:12px}
+  .dw th,.dw td{padding:8px 9px}
+  .dw th:last-child,.dw td:last-child{white-space:nowrap}
+  /* 窄屏兜底: 手机上 96vw 仍放不下 8 列, 横向滚动条贴着表格而非全抽屉底部 */
+  .tbl-scroll{overflow-x:auto}
+  @media (max-width:700px){
+    .dw{width:100vw;border-left:0}
+  }
   .brand-inline{display:flex;align-items:center;gap:9px}
   .brand-inline .mark{width:30px;height:30px;border-radius:10px;background:var(--grad);display:flex;align-items:center;justify-content:center;box-shadow:0 4px 12px rgba(0,122,255,.4), inset 0 1px 0 rgba(255,255,255,.45)}
   .brand-inline b{font-size:14.5px;letter-spacing:-.2px}
@@ -837,7 +847,9 @@
 /* ================================================================
    打包详情抽屉: 脱敏配置快照 + 物料清单
    ================================================================ */
-.det-pre{max-height:260px;overflow:auto;font-size:11.5px;line-height:1.55;
+/* color 必须显式覆盖: 泛型 pre 是深底(#0a0f1c + 浅字 #c9d4e3), 这里换浅底后
+   若沿用浅字就是「白底白字」(用户反馈看不清), 用主题文字色, 深浅模式各自取值 */
+.det-pre{max-height:300px;overflow:auto;font-size:12px;line-height:1.6;color:var(--txt);
   background:rgba(0,0,0,.045);border:1px solid var(--line2);border-radius:8px;
   padding:10px 12px;margin:8px 0 4px;white-space:pre-wrap;word-break:break-all}
 @media (prefers-color-scheme: dark){

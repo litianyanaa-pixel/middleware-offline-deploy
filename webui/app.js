@@ -490,6 +490,7 @@ const I18N = {
   detColFile:'物料文件|File', detColSize:'体积|Size',
   detMatEmpty:'无物料快照(历史文件或快照写入失败)|No material snapshot',
   detFail:'详情读取失败|Failed to load details',
+  detBack:'返回列表|Back to list',
 };
 function t(key, vars){
   let v = I18N[key];
@@ -764,8 +765,15 @@ async function init(){
     clearTimeout(histQTimer);
     histQTimer = setTimeout(loadBundles, 300);
   });
-  $$('[data-dwclose]').forEach(el => el.onclick = () => closeDrawers());
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawers(); });
+  $$('[data-dwclose]').forEach(el => el.onclick = () => {
+    // 下钻抽屉(详情压在历史之上): 点详情内的关闭/遮罩/「返回列表」只关详情层;
+    // 其余抽屉的关闭与遮罩仍是全关
+    const wrap = el.closest('.dw-wrap');
+    const open = $$('.dw-wrap').filter(w => !w.classList.contains('hidden'));
+    if (wrap && open.length > 1 && open[open.length - 1] === wrap) closeDrawerEl(wrap);
+    else closeDrawers();
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeTopDrawer(); });
   $$('#wizSteps .wtab').forEach(b => b.onclick = () => gotoView(b.dataset.v));
   window.addEventListener('resize', () => movePill(curStep));
   window.addEventListener('load', () => movePill(curStep));
@@ -1755,19 +1763,32 @@ function movePill(v){
   pill.style.left = tab.offsetLeft + 'px';
   pill.style.width = tab.offsetWidth + 'px';
 }
-function openDrawer(id){
-  $$('.dw-wrap').forEach(w => { w.classList.add('hidden'); w.classList.remove('closing'); });
+function openDrawer(id, keep){
+  /* keep: 保持打开的抽屉 id —— 详情抽屉压在历史抽屉之上时传 'out',
+     关闭详情即回到列表而非主页面; 其余抽屉仍先全关再开 */
+  const keepEl = keep ? document.getElementById('dw-' + keep) : null;
+  $$('.dw-wrap').forEach(w => {
+    if (w === keepEl) return;
+    w.classList.add('hidden'); w.classList.remove('closing');
+  });
   const el = document.getElementById('dw-' + id);
   if (el) el.classList.remove('hidden');
 }
+function closeDrawerEl(w, instant){
+  if (!w || w.classList.contains('hidden')) return;
+  if (instant){ w.classList.add('hidden'); w.classList.remove('closing'); return; }
+  if (w.classList.contains('closing')) return;   // 出场动画进行中, 不重复触发
+  w.classList.add('closing');
+  setTimeout(() => { w.classList.add('hidden'); w.classList.remove('closing'); }, 280);
+}
 function closeDrawers(instant){
-  $$('.dw-wrap').forEach(w => {
-    if (w.classList.contains('hidden')) return;
-    if (instant){ w.classList.add('hidden'); w.classList.remove('closing'); return; }
-    if (w.classList.contains('closing')) return;   // 出场动画进行中, 不重复触发
-    w.classList.add('closing');
-    setTimeout(() => { w.classList.add('hidden'); w.classList.remove('closing'); }, 280);
-  });
+  $$('.dw-wrap').forEach(w => closeDrawerEl(w, instant));
+}
+/* 只关最上层抽屉(DOM 顺序即层叠顺序): 详情开着时 Esc 回到列表, 否则全关 */
+function closeTopDrawer(instant){
+  const open = $$('.dw-wrap').filter(w => !w.classList.contains('hidden'));
+  if (open.length > 1) closeDrawerEl(open[open.length - 1], instant);
+  else closeDrawers(instant);
 }
 function gotoView(v){
   v = String(v);
@@ -3248,7 +3269,7 @@ function showDetail(d){
           esc(m.file || '—') + '</td>' +
         '<td>' + (m.size_mb ? m.size_mb + ' MB' : '—') + '</td></tr>').join('')
     : '<tr><td colspan="4" class="hint">' + esc(t('detMatEmpty')) + '</td></tr>';
-  openDrawer('detail');
+  openDrawer('detail', 'out');   // 历史抽屉保持打开: 关闭详情即返回列表
 }
 function tplRowHtml(tp){
   return '<tr>' +

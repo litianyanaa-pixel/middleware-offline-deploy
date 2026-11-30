@@ -987,6 +987,21 @@ def test_ui_pack_detail_drawer(page):
     assert pg.locator("#detBody tr").count() == 2
     mat_text = pg.locator("#detBody").inner_text()
     assert "nginx:1.31.5" in mat_text and "cluster/kk" in mat_text and "165.7 MB" in mat_text
+    # 下钻层叠: 详情压在历史抽屉之上, 列表保持打开; Esc 只关详情回到列表而非主页面
+    assert not pg.locator("#dw-out").evaluate("el => el.classList.contains('hidden')"), \
+        "详情打开时历史抽屉应保持在下层"
+    pg.keyboard.press("Escape")
+    pg.wait_for_timeout(400)
+    assert pg.locator("#dw-detail").evaluate("el => el.classList.contains('hidden')"), "Esc 应只关详情层"
+    assert not pg.locator("#dw-out").evaluate("el => el.classList.contains('hidden')"), \
+        "关闭详情后应返回历史列表而非主页面"
+    # 「返回列表」按钮同口径
+    pg.locator("#outBody .hdet").first.click()
+    pg.wait_for_timeout(400)
+    pg.locator("#dw-detail [data-dwclose].mini").click()
+    pg.wait_for_timeout(400)
+    assert pg.locator("#dw-detail").evaluate("el => el.classList.contains('hidden')"), "返回列表应关闭详情层"
+    assert not pg.locator("#dw-out").evaluate("el => el.classList.contains('hidden')"), "返回列表后应见历史抽屉"
     # 旧记录(无快照/无物料): 空态展示
     pg.evaluate("""() => {
       window.api = (path) => {

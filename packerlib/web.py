@@ -22,8 +22,9 @@ from .manifest import (build_summary_lines, gen_images_txt, gen_manifest_sh,
                        material_snapshot)
 from .multinode import gen_nodes, gen_proxysql_conf
 import prepare_java   # 顶层导入: 仓库状态需要 java 物料就绪判定(自身无重依赖)
-from .builder import (gen_pull_script, gen_retag_mirrors_sh, materials_preview,
-                      missing_materials, pack, set_material_sources)
+from .builder import (cfg_for_record, gen_pull_script, gen_retag_mirrors_sh,
+                      materials_preview, missing_materials, pack,
+                      set_material_sources)
 from .paths import BASE_DIR, CATALOG_FILE, DIST_DIR, HTML_FILE, LOGOS_JS, log
 from .progress import PackProgress
 from . import store
@@ -84,8 +85,9 @@ def start_pack_async(cfg, catalog):
 
     def worker():
         # 打包记录生命周期入库(存储层自身吞数据库异常, 打包不受影响):
-        # 日志经 LoggedProgress 代理随阶段切换落库, /api/progress 轮询仍读原对象
-        pack_id = store.record_start(cfg)
+        # 日志经 LoggedProgress 代理随阶段切换落库, /api/progress 轮询仍读原对象。
+        # 入库配置先规范化: 快照只含所选服务的端口/密码, 不带表单攒下的全套默认值
+        pack_id = store.record_start(cfg_for_record(cfg, catalog))
         rec_prog = store.LoggedProgress(prog, pack_id) if pack_id else prog
         t0 = time.time()
         try:
@@ -194,9 +196,14 @@ def history_get_request(qs):
     return store.record_get(rid)
 
 
-def template_save_request(body):
-    """POST /api/templates: 按名称保存/覆盖模板 {name, config, remark}"""
-    return {"id": store.template_save(body.get("name"), body.get("config"),
+def template_save_request(body, catalog):
+    """POST /api/templates: 按名称保存/覆盖模板 {name, config, remark}。
+    配置先按所选服务规范化(与打包记录快照同口径), 只留涉及到的端口/密码;
+    不是合法 dict 或校验不过的半成品配置原样保存 —— 保存不该被校验卡住"""
+    cfg = body.get("config")
+    if isinstance(cfg, dict):
+        cfg = cfg_for_record(cfg, catalog)
+    return {"id": store.template_save(body.get("name"), cfg,
                                       body.get("remark") or "")}
 
 
@@ -513,7 +520,7 @@ def make_handler(catalog, token="", port=8765):
                     sub = cfg.get("path") if isinstance(cfg, dict) else None
                     self._send_json(open_output_folder(sub))
                 elif self.path == "/api/templates":
-                    self._send_json(template_save_request(cfg))
+                    self._send_json(template_save_request(cfg, catalog))
                 elif self.path == "/api/templates/get":
                     self._send_json(template_get_request(cfg))
                 elif self.path == "/api/templates/delete":

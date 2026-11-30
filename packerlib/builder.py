@@ -291,6 +291,19 @@ def set_material_sources(scope, key, sources):
     return {"ok": True, "scope": scope, "key": key, "sources": cleaned}
 
 
+def cfg_for_record(cfg, catalog):
+    """打包记录/配置模板入库用的参数: 经 validate_config 规范化成「实际生效」的那份。
+
+    浏览器提交的是整套表单状态, ports/secrets 会带全部服务的默认值(哪怕本次只勾了
+    nginx), 原样入库会让配置快照出现大量与本次打包无关的端口/密码行; 规范化后只留
+    所选服务涉及的键, 与包内 contract 同口径。校验不过时原样返回 —— 失败的打包
+    留档的正是原始提交, 排查时才有用。"""
+    try:
+        return validate_config(dict(cfg), catalog)[0]
+    except Exception:
+        return cfg
+
+
 def pack(cfg, catalog, out_dir=None, progress=None):
     prog = progress if progress is not None else PackProgress()
     cfg, warns = validate_config(cfg, catalog)

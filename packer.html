@@ -346,7 +346,8 @@
   .dw-wrap{position:fixed;inset:0;z-index:80}
   .dw-wrap.hidden{display:none}
   .dw-mask{position:absolute;inset:0;background:rgba(29,29,31,.32);backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px);animation:toastin .25s}
-  .dw{position:absolute;top:0;right:0;bottom:0;width:min(680px,94vw);display:flex;flex-direction:column;
+  /* 860px: 历史表 8 列整表放下(680px 时代必然溢出, 用户得拉全抽屉底部的横向滚动条) */
+  .dw{position:absolute;top:0;right:0;bottom:0;width:min(860px,96vw);display:flex;flex-direction:column;
     background:rgba(255,255,255,.88);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
     border-left:1px solid rgba(255,255,255,.75);box-shadow:-24px 0 60px rgba(29,29,31,.18);
     animation:dwin .38s var(--spring)}
@@ -358,10 +359,19 @@
   @keyframes dwmaskout{from{opacity:1}to{opacity:0}}
   .dw-head{display:flex;align-items:center;gap:10px;padding:15px 20px;border-bottom:1px solid var(--line)}
   .dw-head>b{font-size:14.5px;flex:none}
-  .dw-head .hint{flex:1;text-align:right}
+  .dw-head .hint{flex:1;min-width:0;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .dw-x{flex:none;border:1px solid rgba(29,29,31,.1);background:rgba(255,255,255,.7);width:30px;height:30px;border-radius:50%;font-size:16px;line-height:1;cursor:pointer;color:var(--txt2);transition:all .2s var(--spring)}
   .dw-x:hover{background:#fff;color:var(--txt);transform:rotate(90deg)}
   .dw-body{flex:1;overflow:auto;padding:16px 20px 24px}
+  /* 抽屉内表格紧凑化: 历史表 8 列(含双按钮操作列), 默认 th/td 距放下 */
+  .dw table{font-size:12px}
+  .dw th,.dw td{padding:8px 9px}
+  .dw th:last-child,.dw td:last-child{white-space:nowrap}
+  /* 窄屏兜底: 手机上 96vw 仍放不下 8 列, 横向滚动条贴着表格而非全抽屉底部 */
+  .tbl-scroll{overflow-x:auto}
+  @media (max-width:700px){
+    .dw{width:100vw;border-left:0}
+  }
   .brand-inline{display:flex;align-items:center;gap:9px}
   .brand-inline .mark{width:30px;height:30px;border-radius:10px;background:var(--grad);display:flex;align-items:center;justify-content:center;box-shadow:0 4px 12px rgba(0,122,255,.4), inset 0 1px 0 rgba(255,255,255,.45)}
   .brand-inline b{font-size:14.5px;letter-spacing:-.2px}
@@ -845,7 +855,9 @@
 /* ================================================================
    打包详情抽屉: 脱敏配置快照 + 物料清单
    ================================================================ */
-.det-pre{max-height:260px;overflow:auto;font-size:11.5px;line-height:1.55;
+/* color 必须显式覆盖: 泛型 pre 是深底(#0a0f1c + 浅字 #c9d4e3), 这里换浅底后
+   若沿用浅字就是「白底白字」(用户反馈看不清), 用主题文字色, 深浅模式各自取值 */
+.det-pre{max-height:300px;overflow:auto;font-size:12px;line-height:1.6;color:var(--txt);
   background:rgba(0,0,0,.045);border:1px solid var(--line2);border-radius:8px;
   padding:10px 12px;margin:8px 0 4px;white-space:pre-wrap;word-break:break-all}
 @media (prefers-color-scheme: dark){
@@ -909,10 +921,12 @@
               </div>
             </span>
           </div>
+          <div class="tbl-scroll">
           <table>
             <thead><tr><th style="width:32%">物料</th><th>架构</th><th>状态</th><th>体积</th><th>说明</th></tr></thead>
             <tbody id="whBody"></tbody>
           </table>
+          </div>
         </div>
       </aside>
     </div>
@@ -934,10 +948,12 @@
             <input type="text" id="histQ" data-i18n-ph="histQPh" placeholder="按产物名/项目名搜索" style="flex:1;min-width:140px">
             <button class="mini" id="btnHistRefresh" data-i18n="histRefresh">刷新</button>
           </div>
+          <div class="tbl-scroll">
           <table>
             <thead><tr><th data-i18n="histColBundle">产物</th><th data-i18n="histColArch">架构</th><th data-i18n="histColStatus">状态</th><th data-i18n="histColSize">体积</th><th data-i18n="histColDur">耗时</th><th data-i18n="histColTime">生成时间</th><th>SHA256</th><th></th></tr></thead>
             <tbody id="outBody"><tr><td colspan="8" class="hint">暂无产物</td></tr></tbody>
           </table>
+          </div>
         </div>
       </aside>
     </div>
@@ -953,10 +969,12 @@
             <input type="text" id="tplRemark" data-i18n-ph="tplRemarkPh" placeholder="备注(可选)" style="flex:1;min-width:160px">
             <button class="mini" id="btnTplSave" data-i18n="tplSave">保存当前配置</button>
           </div>
+          <div class="tbl-scroll">
           <table>
             <thead><tr><th style="width:22%" data-i18n="tplColName">名称</th><th style="width:32%" data-i18n="tplColRemark">备注</th><th data-i18n="tplColTime">更新时间</th><th style="width:180px" data-i18n="tplColOps">操作</th></tr></thead>
             <tbody id="tplBody"><tr><td colspan="4" class="hint">暂无模板</td></tr></tbody>
           </table>
+          </div>
         </div>
       </aside>
     </div>
@@ -965,15 +983,18 @@
       <div class="dw-mask" data-dwclose></div>
       <aside class="dw">
         <div class="dw-head"><b data-i18n="detTitle">打包详情</b><span class="hint mono" id="detMeta"></span>
+          <button class="mini" data-dwclose data-i18n="detBack">返回列表</button>
           <button class="dw-x" data-dwclose title="关闭 (Esc)">×</button></div>
         <div class="dw-body">
           <b data-i18n="detCfgTitle">配置快照(密码已脱敏)</b>
           <pre id="detCfg" class="mono det-pre"></pre>
           <b style="display:block;margin-top:12px" data-i18n="detMatTitle">物料清单</b>
+          <div class="tbl-scroll">
           <table>
             <thead><tr><th style="width:14%" data-i18n="detColSvc">归属</th><th style="width:26%" data-i18n="detColRef">版本/镜像</th><th data-i18n="detColFile">物料文件</th><th style="width:90px" data-i18n="detColSize">体积</th></tr></thead>
             <tbody id="detBody"><tr><td colspan="4" class="hint">无物料快照</td></tr></tbody>
           </table>
+          </div>
         </div>
       </aside>
     </div>
@@ -1658,6 +1679,7 @@ const I18N = {
   detColFile:'物料文件|File', detColSize:'体积|Size',
   detMatEmpty:'无物料快照(历史文件或快照写入失败)|No material snapshot',
   detFail:'详情读取失败|Failed to load details',
+  detBack:'返回列表|Back to list',
 };
 function t(key, vars){
   let v = I18N[key];
@@ -1932,8 +1954,15 @@ async function init(){
     clearTimeout(histQTimer);
     histQTimer = setTimeout(loadBundles, 300);
   });
-  $$('[data-dwclose]').forEach(el => el.onclick = () => closeDrawers());
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawers(); });
+  $$('[data-dwclose]').forEach(el => el.onclick = () => {
+    // 下钻抽屉(详情压在历史之上): 点详情内的关闭/遮罩/「返回列表」只关详情层;
+    // 其余抽屉的关闭与遮罩仍是全关
+    const wrap = el.closest('.dw-wrap');
+    const open = $$('.dw-wrap').filter(w => !w.classList.contains('hidden'));
+    if (wrap && open.length > 1 && open[open.length - 1] === wrap) closeDrawerEl(wrap);
+    else closeDrawers();
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeTopDrawer(); });
   $$('#wizSteps .wtab').forEach(b => b.onclick = () => gotoView(b.dataset.v));
   window.addEventListener('resize', () => movePill(curStep));
   window.addEventListener('load', () => movePill(curStep));
@@ -2923,19 +2952,32 @@ function movePill(v){
   pill.style.left = tab.offsetLeft + 'px';
   pill.style.width = tab.offsetWidth + 'px';
 }
-function openDrawer(id){
-  $$('.dw-wrap').forEach(w => { w.classList.add('hidden'); w.classList.remove('closing'); });
+function openDrawer(id, keep){
+  /* keep: 保持打开的抽屉 id —— 详情抽屉压在历史抽屉之上时传 'out',
+     关闭详情即回到列表而非主页面; 其余抽屉仍先全关再开 */
+  const keepEl = keep ? document.getElementById('dw-' + keep) : null;
+  $$('.dw-wrap').forEach(w => {
+    if (w === keepEl) return;
+    w.classList.add('hidden'); w.classList.remove('closing');
+  });
   const el = document.getElementById('dw-' + id);
   if (el) el.classList.remove('hidden');
 }
+function closeDrawerEl(w, instant){
+  if (!w || w.classList.contains('hidden')) return;
+  if (instant){ w.classList.add('hidden'); w.classList.remove('closing'); return; }
+  if (w.classList.contains('closing')) return;   // 出场动画进行中, 不重复触发
+  w.classList.add('closing');
+  setTimeout(() => { w.classList.add('hidden'); w.classList.remove('closing'); }, 280);
+}
 function closeDrawers(instant){
-  $$('.dw-wrap').forEach(w => {
-    if (w.classList.contains('hidden')) return;
-    if (instant){ w.classList.add('hidden'); w.classList.remove('closing'); return; }
-    if (w.classList.contains('closing')) return;   // 出场动画进行中, 不重复触发
-    w.classList.add('closing');
-    setTimeout(() => { w.classList.add('hidden'); w.classList.remove('closing'); }, 280);
-  });
+  $$('.dw-wrap').forEach(w => closeDrawerEl(w, instant));
+}
+/* 只关最上层抽屉(DOM 顺序即层叠顺序): 详情开着时 Esc 回到列表, 否则全关 */
+function closeTopDrawer(instant){
+  const open = $$('.dw-wrap').filter(w => !w.classList.contains('hidden'));
+  if (open.length > 1) closeDrawerEl(open[open.length - 1], instant);
+  else closeDrawers(instant);
 }
 function gotoView(v){
   v = String(v);
@@ -4416,7 +4458,7 @@ function showDetail(d){
           esc(m.file || '—') + '</td>' +
         '<td>' + (m.size_mb ? m.size_mb + ' MB' : '—') + '</td></tr>').join('')
     : '<tr><td colspan="4" class="hint">' + esc(t('detMatEmpty')) + '</td></tr>';
-  openDrawer('detail');
+  openDrawer('detail', 'out');   // 历史抽屉保持打开: 关闭详情即返回列表
 }
 function tplRowHtml(tp){
   return '<tr>' +
