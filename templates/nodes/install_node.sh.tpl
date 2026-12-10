@@ -13,7 +13,90 @@ die(){ printf '[node-%s] 错误: %s\n' "$NODE_NAME" "$*" >&2; exit 1; }
 
 @@JAVA_SH@@
 
-command -v docker >/dev/null 2>&1 || die "本机未安装 Docker, 请先安装 Docker 再执行"
+# ---- Docker 自举: 节点未装 Docker 时从分发的离线包安装 (distribute.sh 已把包根
+# packages/<架构>/docker-*.tgz 传到本目录 packages/ 下; unit/daemon.json 与主部署机同款)。
+# 与 deploy.sh 安装段同源: overlay2 + systemd cgroup + 日志轮转 + live-restore。
+DOCKER_DATA_ROOT=@@DDROOT@@
+if ! command -v docker >/dev/null 2>&1; then
+  BOOT_TGZ="$(ls ./packages/docker-*.tgz 2>/dev/null | head -1 || true)"
+  if [ -n "$BOOT_TGZ" ] && command -v systemctl >/dev/null 2>&1; then
+    log "本机未安装 Docker, 自举安装 ($(basename "$BOOT_TGZ"))..."
+    case ":$PATH:" in *:/usr/local/bin:*) ;; *) export PATH="/usr/local/bin:$PATH" ;; esac
+    BTMP="$(mktemp -d)"
+    tar -xzf "$BOOT_TGZ" -C "$BTMP"
+    install -m 755 "$BTMP"/docker/* /usr/local/bin/
+    cat > /etc/systemd/system/containerd.service <<'EOF'
+[Unit]
+Description=containerd container runtime
+After=network.target
+
+[Service]
+ExecStartPre=/sbin/modprobe overlay
+ExecStart=/usr/local/bin/containerd
+Delegate=yes
+KillMode=process
+Restart=always
+RestartSec=5
+LimitNOFILE=1048576
+LimitNPROC=infinity
+LimitCORE=infinity
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    cat > /etc/systemd/system/docker.service <<'EOF'
+[Unit]
+Description=Docker Application Container Engine
+After=network-online.target containerd.service firewalld.service
+Wants=network-online.target
+
+[Service]
+Type=notify
+ExecStart=/usr/local/bin/dockerd
+ExecReload=/bin/kill -s HUP $MAINPID
+TimeoutSec=0
+RestartSec=2
+Restart=always
+StartLimitBurst=3
+StartLimitInterval=60s
+LimitNOFILE=infinity
+LimitNPROC=infinity
+LimitCORE=infinity
+TasksMax=infinity
+Delegate=yes
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    if [ ! -f /etc/docker/daemon.json ]; then
+      mkdir -p /etc/docker
+      cat > /etc/docker/daemon.json <<EOF
+{
+  "data-root": "${DOCKER_DATA_ROOT}",
+  "storage-driver": "overlay2",
+  "exec-opts": ["native.cgroupdriver=systemd"],
+  "log-driver": "json-file",
+  "log-opts": { "max-size": "100m", "max-file": "3" },
+  "live-restore": true
+}
+EOF
+      log "daemon.json 已写入 (data-root=${DOCKER_DATA_ROOT})"
+    else
+      warn "已存在 /etc/docker/daemon.json, 保持不变"
+    fi
+    systemctl daemon-reload
+    systemctl enable --now containerd docker >/dev/null 2>&1 || true
+    sleep 2
+    rm -rf "$BTMP"
+    if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+      log "Docker 自举完成 ($(docker -v 2>/dev/null | awk '{print $3}' | tr -d ','))"
+    else
+      die "Docker 自举失败, 请执行 journalctl -u docker 排查后重跑本脚本"
+    fi
+  fi
+fi
+command -v docker >/dev/null 2>&1 || die "本机未安装 Docker(节点包内无 packages/docker-*.tgz 可自举), 请先安装 Docker 再执行"
 docker compose version >/dev/null 2>&1 || docker-compose version >/dev/null 2>&1 \
   || die "缺少 Docker Compose, 请先安装"
 

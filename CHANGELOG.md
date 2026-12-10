@@ -2,6 +2,36 @@
 
 按时间倒序记录每次功能与修复。`docs/` 演示站随前端改动同步更新。
 
+## 2026-12-07 修复: 未勾选 NGINX 时残留反代站点/子配置硬错挡预览
+
+用户实测暴露: 曾勾选 NGINX 并配置过子配置(或反代站点), 后来取消勾选 NGINX, 下次生成预览直接报错「配置了 NGINX 子配置, 但中间件未勾选 NGINX」——而取消勾选后这两张卡片在界面上是隐藏的, 残留数据看得见报错却摸不着删除入口, 对用户就是死局(只能重新勾选 NGINX 才能解除)。`validate_config` 里两处守卫(反代站点 / NGINX 子配置)从硬 `PackError` 改为**忽略归一为空 + 双语提醒**「本次忽略; 重新勾选 NGINX 即恢复生效」: 前端 `state.nginxConfs`/`state.proxies` 原样保留(localStorage 不丢), 重新勾选 NGINX 后子配置/站点原样回来; 契约指纹按归一化后的空列表计算, 不会因残留数据产生假 diff。该口径同时覆盖 Web 预览/打包、CLI `--config`、MCP `preview_pack` 三条入口。测试: `test_nginx_extra_confs_validate_and_normalize` 的「未勾选 NGINX」分支改断言忽略+提醒; 新增 `test_proxy_sites_ignored_when_nginx_unchecked`。
+
+## 2026-12-04 多机部署"一键到底": deploy.sh 自动分发节点 + 交互密码自动免密
+
+真机部署暴露三连缺陷：其一, 多机 MySQL 由 `./distribute.sh` 单独安装但 `deploy.sh` 全程只字不提（提示只存在于打包时警告）, 漏跑后库没装、nacos/xxl-job 导表 `ERROR 2003` 连不上主库、nacos 起不来——部署摘要还打印"复制关系已由各节点自动建立"的误导话术; 其二, 服务器池填写的 SSH 密码在打包时被刻意清空不进包（防凭据随离线包扩散）, 而密码登录又要求部署机装 sshpass, 离线机没有 yum 源装不了, 密码模式形同虚设, 远端节点必被跳过; 其三, 旧顺序"先 compose up 后导表", nacos 首启时库还不存在。
+
+**一键到底**：`deploy.sh` 新增 `install_nodes()`（`NODES_COUNT>0` 且包内有 `distribute.sh` 时自动串跑, `MW_SKIP_NODES=1` 回退两步模式）, 失败不阻断本机部署、摘要与《部署报告.txt》新增"多机节点"块（数据源为 distribute.sh 落盘的 `nodes/.install-status`, 列出每节点 ✓/✗ 与补装命令）。**先库后服务**：多机导表分支从 `import_sql_local` 抽成 `import_sql_multihost()`, main() 顺序改为 `install_nodes → import_sql_external → import_sql_multihost → startup → import_sql_local`——nacos/xxl-job 首启时库和表都已就绪, 一次起健康。
+
+**认证升级**：distribute.sh 认证顺序改为 免密 → `MW_SSH_PASSWORD`（无人值守）→ 交互输一次密码（`read -rs` 不回显不落盘, 非交互终端自动降级并给 ssh-copy-id 指引）; 部署机无密钥时自动生成 ed25519（老系统回退 rsa2048）, 用密码**幂等推送公钥转免密**（`grep -qF` 防重）, 之后重跑零输入; 系统无 sshpass 时从包内 `packages/<架构>/sshpass-linux-<架构>` 补装到 `~/.local/bin`。sshpass 物料取 EPEL7 rpm（glibc 2.17 兼容, CentOS 7+ 全适用）纯 stdlib 提取 ELF（扫 xz/gzip magic → cpio newc 解析, 不依赖 Docker/rpm 工具链）, `prepare_cluster.py` 新增 `ensure_sshpass()`（aliyun/huawei/fedora-archive 三源）, `--download` 双架构自动备齐, pack 时缺失自动补料、仍缺则与 docker tgz 同级硬报错; versions.json 新增 `sshpass.packages` 登记。限制：交互密码为所有节点统一密码, 各节点密码不同的环境对差异节点手工 ssh-copy-id; 节点仍需预装 Docker（README 已注明）。
+
+测试：`test_multihost_distribute_and_install_scripts` 重写密码流断言（推公钥/密钥生成/read -rs/sshpass 补装/.install-status, **保留"密码不得写进离线包"断言**）; 新增 main() 顺序断言（install_nodes→import_sql_multihost→startup→import_sql_local, 先库后服务）; 新增 check_warehouse sshpass 物料测试（多机必查/单机不查）; `_main_harness` 桩表补 install_nodes/import_sql_multihost; 顺手修存量缺陷 `test_mysql_client_shim_lifecycle`（切片只含函数定义无调用点, 本机此前跑不了全套 pytest 未暴露——harness 追加显式调用）; 基线 `multi/java.distribute_sh` 重生成审阅。全量 `tests/test_packer.py` 98 passed + 其余单测 66 passed。打包器 UI 文案同步（一键部署说明/服务器池密码"仅本打包器保存"）并重建 packer.html; mcp.py 产物提示同步。
+
+真机复测追加（同日 1443 包）：上次部署把 data-root 设到 `/data1/lib/docker` 后该目录被外部清掉, 运行中的守护进程仍持旧状态, 第二次部署 `docker load` 报 `stat /data1/lib/docker/tmp: no such file or directory` 直接终止。`install_docker` 的"已装 Docker 且有 daemon.json 跳过安装"分支原本不校验数据根（只有全新安装路径会 mkdir）——补自愈：按 `docker info` 实际生效的 DockerRootDir 检查 `<根>/tmp` 是否存在, 缺失则重建目录并重启守护进程（目录完好时不动正在运行的容器）。新增 `test_deploy_sh_self_heals_missing_docker_data_root` 断言 + 顺手去掉重复定义的 `test_deploy_sh_retag_integration`。
+
+真机复测追加二（同日 1443 包首轮一键分发）：① **Java 物料从未分发到节点**——distribute.sh 的 `HAS_JAVA` 按 `nodes/<名>/java` 判定, 而 Java 物料在**包根 `java/`** 共享单份, 该路径恒不存在 → 9 个节点全部 `cd java` 失败, 又被 java_segment 笼统的 `|| die "sha256 校验失败"` 掩盖成哈希错误（dist 包取证确认 sha 文件/tar 成员/行尾完全自洽, 排除物料问题）。修复：`gen_distribute_sh` 渲染 `JAVA_NODES` 名单（取 gen_nodes 的 java_versions 非空节点）, HAS_JAVA 改按名单判定, 空名单渲染 `""` 占位（空数组 set -u 兼容, bash 4.2 同规）; java_segment 拆分"缺 java/ 物料"与"sha 不符"两种报错。② **import_sql_local 多机守卫随拆分重构丢失**——多机部署在 compose up 后误入单机导表分支, 拿空容器名做鉴权探活, 超时 die 中断部署（日志特征 `等待  可用(账号鉴权)` + `invalid container name or ID: value is empty`）。补回 `[ "$MYSQL_MULTIHOST" = 1 ] && return 0`。新增 `test_import_sql_local_guarded_in_multihost`（守卫必须先于任何本地探活）与 JAVA_NODES 渲染断言; 顺带确认本轮交互密码链路真机全部走通（8 台远端节点免密推送一次成功）。全量 tests/ 213 passed。
+
+真机复测追加三（同日 1547 包）：① **1547 仍带旧模板**——15:47 打包时磁盘代码已修复, 但打包器是常驻进程, `packerlib` 模块与 `_TPL_CACHE` 模板缓存在进程启动时加载, `server/deploy.sh` 又是每次打包现读磁盘——于是出现"新 deploy.sh（有自动分发）+ 旧 distribute/java 模板（无 JAVA_NODES）"的混血包。**改打包器代码后必须重启打包器进程再打包**（已记入项目记忆）。② **nginx 挂载真因**——compose 报 `not a directory: trying to mount a directory onto a file`: 早上首启时宿主机 `nginx/nginx.conf` 不存在, docker 对缺失的文件挂载路径自动建**目录**, 之后每次启动必炸（前两轮的 `Restarting (1)` 与本轮的创建失败同源）。`prepare_deploy_dir` 双层自愈: conf 桥接遇目录占用先删后落物料 + compose 全部单文件挂载逐个核对（包内有对应物料文件才纠正, 目录挂载如 `./nginx/conf` 不动）。新增 `test_prepare_deploy_dir_fixes_dir_occupied_file_mounts`。全量 tests/ 214 passed。
+
+真机复测追加四（同日, 用户确认 43 从库机无 Docker 后拍板"直接做完整流程"）：**节点 Docker 离线自举**——多机链路最后一个人工前提取消。distribute.sh 对无 Docker 的远端节点不再跳过, 而是把包根 `packages/<架构>/docker-*.tgz` 传到节点目录 `packages/` 下; `install-node.sh` 新增自举段: 解压装二进制到 /usr/local/bin → 写 systemd unit（与 deploy.sh 安装段同款）→ 写 daemon.json（data-root 渲染自打包配置 `DDROOT` 键, 与主部署机同口径, 已有则保持不变）→ `enable --now containerd docker` 并鉴权探活; 包内缺料或节点无 systemd 才跳过并在摘要标出。纯 Java 节点走 install_node_java_only 模板不受影响; docker-compose 二进制沿用 distribute 既有补装块。新增/更新断言（自举传输/自举安装段/data-root 渲染）, gen_node_install_sh 对最小化 cfg 的 docker_data_root 键 get 兜底。全量 tests/ 214 passed。至此多机部署全链路: 解包 → `./deploy.sh` 一条命令 → 节点免密(交互一次密码) → 无 Docker 自动装 → Java/镜像/服务全自动 → 复制建立 → 导表 → 本机服务 → 健康检查, 零人工。
+
+## 2026-12-01 MCP 接口：数字员工经 stdio 直连打包器
+
+第三种打包入口：`python mcp_server.py` 把打包器暴露成 MCP（Model Context Protocol）stdio 服务端，本机 Agent 客户端（数字员工）以子进程拉起后传配置即自动打包——Web 界面给人点、CLI 给 CI 跑、MCP 给 AI 调。实现 `packerlib/mcp.py`（纯标准库 JSON-RPC 2.0，换行分隔 UTF-8，stdout 专用协议通道、日志全走 stderr，Windows 管道强制 UTF-8 防 GBK 污染；不监听任何端口），根入口 `mcp_server.py` 照 `packer.py` 兼容薄壳模式，`start-mcp.bat` 复用 `start-packer.bat` 的 Python 探测（echo 全部重定向 stderr，不污染协议流）。
+
+协议层支持 initialize（回显 2024-11-05/2025-03-26/2025-06-18 之一 + instructions 使用引导）/ping/tools/list/tools/call，未知方法 -32601、解析错 -32700、通知不回复、批量消息兼容；工具层 7 个：`list_services`（目录 + 每服务×架构物料就绪视图）、`get_example_config`（配置模板）、`preview_pack`（校验/缺料/摘要，复用 validate_config + check_warehouse + build_summary_lines + materials_preview）、`start_pack`（校验通过后台线程打包，同一时刻单任务，`out_dir` 可选——`web.start_pack_async` 顺带加该参数透传，Web 行为不变）、`get_pack_status`（PackProgress 快照 + 产物 path/size_mb/sha256/warnings + 两步部署提示）、`cancel_pack`、`list_bundles`。业务错误按 MCP 惯例转 `isError` 可读文本（双语串经 `tr()` 取半边），数字员工可直接转述给用户。
+
+测试：新增 `tests/test_mcp.py` 21 条——协议层（握手/版本回显/通知/批量/错误码）、工具层（七工具全量，preview 缺料检查 monkeypatch 免物料依赖）、打包生命周期（stub pack 验证 store 成功/失败落库、占用中二次启动被拒、取消链路）、子进程 stdio 端到端（stdout 恰好 2 行协议消息）。真实冒烟：nginx 单服务 18s 出包 155MB（物料全命中缓存），产物 sha256/记录入库（历史抽屉可见）验证通过。全量回归 193 passed，16 条失败为本机 WSL-bash stub 已知集合（与改动前完全同集）。遗留观察：`store.connect()` 的建表标记是全局的，测试里跨用例切换库路径 + 残留 worker 线程会掩盖新文件的首次建表（本批测试通过「用例结束先等打包线程退出再清场」规避，生产单库无此问题）。
+
 ## 2026-11-29 (四) 配置快照只留所选服务的端口/密码
 
 实际打包发现：只勾 nginx 打一个包，历史详情里的配置快照却列着 26 个端口和 21 个密码键（全部 `******`，但一眼看上去完全不像"这个包的配置"）。根因不在脱敏——`record_start` 存的是浏览器提交的整套表单状态，而前端 `state.ports`/`state.secrets` 会为渲染过配置区块的服务攒下全套默认值，哪怕本次只选了 nginx；真正的打包产物用的是 `pack()` 内部 `validate_config` 规范化后的参数（只含所选服务的键），入库的快照却停留在规范化之前。

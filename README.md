@@ -148,6 +148,40 @@ python packer.py --example                               # 生成样例配置
 python packer.py --port 8765 --no-browser                # 指定端口/不自动开浏览器
 ```
 
+MCP 接口（数字员工 / AI Agent）：
+
+`python mcp_server.py` 把打包器暴露成 MCP（Model Context Protocol）stdio 服务端——本机
+Agent 客户端（数字员工）以子进程方式拉起它，传一份打包配置就能自动打出一个离线包并拿到
+产物路径。纯 Python 3.9+ 标准库实现（JSON-RPC 2.0 over stdio，每行一条 UTF-8 JSON），
+不监听任何端口；日志只走 stderr，stdout 专用于协议通道。
+
+Agent 客户端的 `mcpServers` 配置示例：
+
+```json
+{"mcpServers": {"middleware-packer":
+  {"command": "python", "args": ["<仓库路径>/mcp_server.py"]}}}
+```
+
+Windows 下 `python` 被 Store 占位符占用时，`command` 改用 `<仓库路径>\start-mcp.bat`
+（Python 探测逻辑同 `start-packer.bat`）。
+
+工具一览（实现见 `packerlib/mcp.py`）：
+
+| 工具 | 作用 |
+|---|---|
+| `list_services` | 可打包的中间件/架构/端口/版本/依赖/密钥定义与物料就绪状态 |
+| `get_example_config` | 配置模板 JSON，照着改即可 |
+| `preview_pack` | 校验配置、列缺料与部署摘要（不打包） |
+| `start_pack` | 后台启动打包，立即返回（`out_dir` 可选，默认 `dist/`） |
+| `get_pack_status` | 轮询进度；结束后返回产物路径/大小/sha256/告警 |
+| `cancel_pack` | 取消当前打包任务 |
+| `list_bundles` | `dist/` 历史产物与校验值 |
+
+典型链路：`list_services` → `get_example_config` → `preview_pack` → `start_pack` →
+轮询 `get_pack_status` 直到结束拿产物路径。同一时刻只有一个打包任务（Web 界面与 MCP
+各自进程内单任务，同机请避免两边同时打包）；缺失镜像打包时自动拉取（需打包机 Docker
+可用）；打包记录与 Web/CLI 同库落 `mw_packer.db`，历史抽屉同样可见。
+
 ### 打包内容物
 
 ```
@@ -172,12 +206,14 @@ xxx-offline/
 tar -xzf <项目名>-offline.tar.gz
 cd <项目名>-offline
 ./deploy.sh                 # root 执行, 全程零交互
-./distribute.sh             # 仅多机部署包需要: 分发安装其余节点(见「多机部署」)
+# 多机部署包无需其他命令: deploy.sh 会自动分发安装 nodes/ 各节点(先库后服务);
+# 单独补装/重装某节点才需要: ./distribute.sh <节点名>  (见「多机部署」)
 ```
 
 > **⚠️ 部署位置提醒**：中间件**默认部署在交付包所在的服务器**（即运行 `./deploy.sh` 的那台机器），
 > nginx/redis/mysql 全部跑在本机。需要分散到多台服务器（MySQL 主从 / Redis 哨兵 / Kafka 集群）时，
-> 必须在打包器的中间件卡片里配置**多机拓扑**并从「部署服务器池」勾选节点，打包后才会生成 `distribute.sh`。
+> 必须在打包器的中间件卡片里配置**多机拓扑**并从「部署服务器池」勾选节点，打包后才会生成 `distribute.sh`
+> （deploy.sh 首次分发时若节点未配免密，会提示输入一次 SSH 密码并自动转免密，详见「多机部署」）。
 
 脚本行为（编号对应终端输出的【n/9】，全部幂等，可重复执行）：
 
@@ -381,22 +417,35 @@ XXL-Job(3.3.0/3.4.0/3.5.0)、Nacos(v3.2.4/v3.3.0)、RabbitMQ(4.3.5/4.4.0-managem
 `nodes/<节点名>/`（每节点自含安装包）与主目录的 `distribute.sh`。部署流程：
 
 ```bash
-# ① 主部署机: 解包 → 部署本机服务(未多机化的中间件, 如 nginx/redis)
+# ① 主部署机: 解包 → 一条命令完成全部部署
 tar -xzf <项目名>-offline.tar.gz && cd <项目名>-offline
-./deploy.sh                 # root 执行, 全程零交互
-
-# ② 分发安装其余节点(按主库优先顺序自动排序)
-./distribute.sh             # 全部节点; 服务器池填了密码需本机装 sshpass, 或先 ssh-copy-id 走免密
-./distribute.sh <节点名>    # 重装/补发单个节点(幂等, 复制关系自动重建)
+./deploy.sh                 # root 执行; 自动先分发安装 nodes/ 各节点(主库优先),
+                            # 再导表到主库, 最后启动本机服务 —— "先库后服务"
+# ② (可选) 单独补装/重装某个节点(幂等, 复制关系自动重建)
+./distribute.sh <节点名>
 ```
+
+deploy.sh 会自动串跑 distribute.sh（`MW_SKIP_NODES=1` 跳过自动分发改为手工两步）。
+节点认证按优先级：**免密 → `MW_SSH_PASSWORD` 环境变量（无人值守）→ 交互输一次密码**。
+首次对未配免密的节点会提示输入一次密码（不回显、不落盘），脚本自动把部署机公钥推送到
+节点转免密，之后重跑零输入；sshpass 由包内自带二进制（`packages/<架构>/sshpass-linux-*`）
+自动补装，离线机无需 yum。注意：交互密码是"所有节点共用"的统一密码——各节点密码不同的
+环境请对差异节点手工 `ssh-copy-id`。服务器池里填写的密码仅保存在本打包器，**永不写入离线包**。
 
 行为要点（全部幂等，可重跑）：
 
+- **先库后服务**：deploy.sh 顺序为 节点分发安装(主库先于从库) → nacos/xxl-job 导表到主库
+  → compose up 本机服务 → 健康检查；部分节点失败不阻断本机部署，部署摘要与
+  《部署报告.txt》会列出各节点安装结果与补装命令
 - 节点包解到目标机 `$DEPLOY_DIR/nodes/<节点名>/`，与主部署机目录互不干扰；**主库节点
   是主部署机自身时自动就地安装**（免 ssh/tar 传输）
 - `install-node.sh` 自包含：配置桥接 → 加载镜像(含镜像源前缀重打标) → compose up →
   健康等待 → 初始化 SQL（主库建 repl 账号；从库 `STOP+RESET` 后重建复制并启动，
   重复执行不报错）→ 从库 `super_read_only` 写保护
+- **节点 Docker 自动自举**：未安装 Docker 的节点，distribute.sh 会把包根的
+  `packages/<架构>/docker-*.tgz` 传过去，由 `install-node.sh` 离线安装（systemd unit、
+  daemon.json 与主部署机同款，data-root 取自打包配置；已有 daemon.json 的节点保持不变），
+  无需任何人工步骤。仅当包内缺 Docker 物料或节点无 systemd 时该节点才被跳过并在摘要中标出
 - 验证复制（部署目录的 nodes/<名>/ 下执行，或在从库节点上）：
   `docker exec mysql8 mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -e "SHOW REPLICA STATUS\G"`
   （5.7 为 `SHOW SLAVE STATUS\G`；关注 IO/SQL 线程 = Yes 与 Seconds_Behind = 0）

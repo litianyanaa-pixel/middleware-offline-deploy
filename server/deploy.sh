@@ -7,6 +7,8 @@
 #  密码/数据库/目录)已在打包时写入 manifest.sh, 服务器上不再问任何问题。
 #
 #  用法:  root 用户执行  ./deploy.sh
+#         (多机包会自动分发安装 nodes/ 各节点; 未配免密且 MW_SSH_PASSWORD 未设时,
+#          首次会提示输入一次节点 SSH 密码并自动配置免密; MW_SKIP_NODES=1 跳过自动分发)
 #  特性:  幂等可重跑; 已装 Docker 则跳过; 已有部署配置自动备份
 #  兼容:  bash 4.2+(CentOS 7); x86_64 / aarch64
 #
@@ -307,8 +309,10 @@ guard_mysql_password() {
   local data_dir="$DEPLOY_DIR/$LOCAL_MYSQL_SVC/data"
   [ -d "$data_dir" ] && [ -n "$(ls -A "$data_dir" 2>/dev/null || true)" ] || return 0
   local old_pw new_pw
-  old_pw="$(grep -E '^MYSQL_ROOT_PASSWORD=' "$OLD_ENV_FILE" | head -1 | cut -d= -f2-)"
-  new_pw="$(grep -E '^MYSQL_ROOT_PASSWORD=' "$BASE_DIR/.env" | head -1 | cut -d= -f2-)"
+  # grep 无匹配退出码 1 + pipefail 会让赋值失败, set -e 下脚本静默退出
+  # (2026-12-10 实弹踩坑: 旧 .env 只有 redis 无密码行, 第 5 步无声死掉)
+  old_pw="$(grep -E '^MYSQL_ROOT_PASSWORD=' "$OLD_ENV_FILE" | head -1 | cut -d= -f2- || true)"
+  new_pw="$(grep -E '^MYSQL_ROOT_PASSWORD=' "$BASE_DIR/.env" | head -1 | cut -d= -f2- || true)"
   if [ -n "$old_pw" ] && [ "$old_pw" != "$new_pw" ]; then
     die "检测到 $LOCAL_MYSQL_SVC 已有数据且 root 密码与上次不同!
         MySQL 密码仅在首次初始化时生效, 请沿用旧密码(备份: $OLD_ENV_FILE),
@@ -393,6 +397,21 @@ install_docker() {
     else
       write_daemon_json /etc/docker/daemon.json.packer
       warn "已存在 /etc/docker/daemon.json, 保持不变; 本包建议配置已写到 daemon.json.packer 供人工合并"
+    fi
+    # 数据根自愈: 目录被手工清理/磁盘重挂载后, 运行中的守护进程仍持有旧状态,
+    # docker load 会报 "stat <数据根>/tmp: no such file or directory"。
+    # 重建目录并重启守护进程即恢复(目录完好时不动正在运行的容器); 以守护进程
+    # 实际生效的根为准(现存 daemon.json 可能指向与 manifest 不同的路径)。
+    local actual_root
+    actual_root="$(docker info -f '{{.DockerRootDir}}' 2>/dev/null || true)"
+    [ -n "$actual_root" ] || actual_root="$DOCKER_DATA_ROOT"
+    if [ ! -d "$actual_root/tmp" ]; then
+      warn "Docker 数据根 $actual_root 缺失或不完整(可能被手工清理过), 重建并重启 Docker..."
+      mkdir -p "$actual_root/tmp"
+      systemctl restart docker
+      sleep 2
+      docker info >/dev/null 2>&1 || die "Docker 重启失败, 请执行 journalctl -u docker 查看"
+      log "Docker 数据根已重建: $actual_root (旧镜像/容器记录随目录清理已不存在, 将按包重新加载)"
     fi
     return 0
   fi
@@ -679,6 +698,12 @@ prepare_deploy_dir() {
       dest="$DEPLOY_DIR/${rel#conf/}"
       mkdir -p "$(dirname "$dest")"
       if [ ! -f "$dest" ]; then
+        if [ -d "$dest" ]; then
+          # docker 对缺失的文件挂载点会自动建目录, 残留后每次启动报 "not a directory";
+          # 文件挂载点被目录占用时先纠正, 再落包内物料 (真机踩坑: nginx/nginx.conf 反复重启)
+          warn "$(T '纠正目录占用的文件挂载点' 'Fixing directory occupying a file mount'): $dest"
+          rm -rf "$dest"
+        fi
         cp -an "$src" "$dest" 2>/dev/null || true
         case "$dest" in *.cnf) chmod 644 "$dest" 2>/dev/null || true ;; esac
         continue
@@ -711,6 +736,27 @@ prepare_deploy_dir() {
         *.cnf) chmod 644 "$dest" 2>/dev/null || true ;;
       esac
     done < <(find "$BASE_DIR/conf" -type f -print0 2>/dev/null)
+  fi
+
+  # 单文件挂载预检: compose 里以 ./路径:容器路径 形式挂载、且包内有对应物料文件的宿主机路径,
+  # 若被目录占用(docker 对缺失文件路径自动建目录的残留), 先纠正为文件再启动, 否则容器报
+  # "not a directory: trying to mount a directory onto a file" 无法创建 (真机踩坑 2026-12-04)。
+  # 包内无对应文件物料的不动——那可能本就是目录挂载(如 ./nginx/conf:/etc/nginx/conf.d)。
+  if [ -f "$BASE_DIR/docker-compose.yml" ]; then
+    local mnt mnt_rel mf msrc
+    while IFS= read -r mnt; do
+      mnt_rel="${mnt#./}"; mnt_rel="${mnt_rel%%:*}"
+      case "$mnt_rel" in ""|*" "*) continue ;; esac
+      mf="$DEPLOY_DIR/$mnt_rel"
+      [ -d "$mf" ] && [ ! -f "$mf" ] || continue
+      msrc=""
+      [ -f "$BASE_DIR/conf/$mnt_rel" ] && msrc="$BASE_DIR/conf/$mnt_rel"
+      [ -z "$msrc" ] && [ -f "$BASE_DIR/$mnt_rel" ] && msrc="$BASE_DIR/$mnt_rel"
+      [ -n "$msrc" ] || continue
+      warn "$(T '纠正目录占用的文件挂载点(重建为包内物料)' 'Fixing directory occupying file mount'): $mf"
+      rm -rf "$mf" && mkdir -p "$(dirname "$mf")" && cp -f "$msrc" "$mf"
+    done < <(grep -E "^[[:space:]]*-[[:space:]]+\./[^ :]+" "$BASE_DIR/docker-compose.yml" 2>/dev/null \
+             | sed 's/^[[:space:]]*-[[:space:]]*//' | awk '{print $1}')
   fi
 
   # 备份恢复脚本(部署了本地 MySQL/PostgreSQL/MongoDB 才有恢复对象)
@@ -778,10 +824,34 @@ install_backup() {
   fi
 }
 
+#------------------------------- 5.5 多机节点分发安装 -------------------------------
+# 多机节点(nodes/ 目录 + NODES_COUNT>0)由 distribute.sh 经 SSH 分发安装, deploy.sh 自动串跑:
+# 必须先库后服务——MySQL 主/从就绪并完成导表后, nacos/xxl-job 才能一次启动健康。
+# 失败不阻断本机部署: 失败节点记入摘要/报告, 修复后重跑 deploy.sh 自动重试(全程幂等),
+# 或单独补装 ./distribute.sh <节点名>; MW_SKIP_NODES=1 回到两步模式(手工执行 distribute.sh)。
+install_nodes() {
+  NODES_FAILED=0
+  [ -x "$BASE_DIR/distribute.sh" ] || return 0
+  [ "${NODES_COUNT:-0}" -gt 0 ] || return 0
+  if [ "${MW_SKIP_NODES:-0}" = "1" ]; then
+    log "检测到多机节点 ${NODES_COUNT} 个, MW_SKIP_NODES=1 已跳过自动分发 (请稍后手工执行: ./distribute.sh)"
+    return 0
+  fi
+  hr; log "【7/9】初始化多机节点 (distribute.sh 分发安装, 主库节点优先)"
+  if bash "$BASE_DIR/distribute.sh"; then
+    log "多机节点分发安装完成"
+  else
+    NODES_FAILED=1
+    warn "部分节点安装失败(明细见上方输出与下方摘要), 本机服务继续部署;"
+    warn "修复后重跑 ./deploy.sh 即自动重试, 或单独补装: ./distribute.sh <节点名>"
+  fi
+}
+
 #------------------------------- 6. SQL 导入 -------------------------------
 # 表已存在则跳过 -> 幂等, 支持反复重跑
-# 外部库导入在 compose up 之前执行(避免 Nacos/XXL-Job 首启因缺表报错);
-# 本地库导入在 up 且 MySQL 健康之后执行(首启也会由 init 目录自动导入, 此处兜底)。
+# 导入统一在 compose up 之前执行(避免 Nacos/XXL-Job 首启因缺表/缺库报错):
+#   外部库走 mysql 客户端镜像; 多机 MySQL 先由 install_nodes 分发装好主库再走网络导入;
+#   本地库导入在 up 且 MySQL 健康之后兜底执行(首启也会由 init 目录自动导入)。
 
 # 本地库: docker exec 进 mysql 容器查询/导入
 local_table_count() { # <svc> <schema>
@@ -897,40 +967,44 @@ import_sql_external() { # 外部库: 在 compose up 之前导表
   fi
 }
 
+import_sql_multihost() { # 多机 MySQL: 主库在节点上, 在 compose up 之前经网络导入(先库后服务)
+  # 没有任何导表任务时(db 不含 nacos/xxljob)不需要客户端镜像, 不应因此中断部署
+  [ "${MYSQL_MULTIHOST:-0}" = "1" ] || return 0
+  local sql schema cnt
+  log "初始化多机主库(幂等, 已导入过自动跳过)"
+  if [ "${NACOS_IMPORT:-0}" = "1" ] && [ "$NACOS_DB_MODE" = "local" ]; then
+    [ -n "$MYSQL_CLIENT_IMG" ] || die "多机 MySQL 导表缺少 mysql 客户端镜像, 请重新打包"
+    R_HOST="$NACOS_DB_HOST_IMPORT"; R_PORT="$NACOS_DB_PORT"; R_USER="$NACOS_DB_USER"; R_PASS="$NACOS_DB_PASSWORD"
+    sql="$BASE_DIR/$NACOS_SQL"; schema="$NACOS_SCHEMA"
+    cnt=$(remote_query "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$schema';" 2>/dev/null || echo 0)
+    if [ "${cnt:-0}" -gt 0 ]; then
+      log "Nacos 库($schema)已有表, 跳过导入"
+    else
+      remote_import "$sql" && log "Nacos SQL 已导入多机主库 $R_HOST:$R_PORT/$schema" \
+        || warn "Nacos SQL 导入报错, 请人工核对(若为表已存在告警可忽略)"
+    fi
+  fi
+  if [ "${XXL_IMPORT:-0}" = "1" ] && [ "$XXL_DB_MODE" = "local" ]; then
+    [ -n "$MYSQL_CLIENT_IMG" ] || die "多机 MySQL 导表缺少 mysql 客户端镜像, 请重新打包"
+    R_HOST="$XXL_DB_HOST_IMPORT"; R_PORT="$XXL_DB_PORT"; R_USER="$XXL_DB_USER"; R_PASS="$XXL_DB_PASSWORD"
+    sql="$BASE_DIR/$XXL_SQL"; schema="$XXL_SCHEMA"
+    cnt=$(remote_query "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$schema';" 2>/dev/null || echo 0)
+    if [ "${cnt:-0}" -gt 0 ]; then
+      log "XXL-Job 库($schema)已有表, 跳过建表导入"
+    else
+      remote_import "$sql" && log "XXL-Job SQL 已导入多机主库 $R_HOST:$R_PORT/$schema" \
+        || warn "XXL-Job SQL 导入报错, 请人工核对"
+    fi
+    apply_xxl_upgrades_remote
+  fi
+}
+
 import_sql_local() { # 本地库: 在 compose up 且 MySQL 健康之后兜底导表
+  # 多机守卫: 多机形态无本地库, 导表已由 import_sql_multihost 在 compose up 之前完成。
+  # 此守卫曾随拆分重构丢失, 导致多机部署误入单机分支、空容器名鉴权探活超时中断部署 (2026-12-04 真机)
+  [ "${MYSQL_MULTIHOST:-0}" = "1" ] && return 0
   local svc sql schema cnt
   log "初始化本地数据库(幂等, 已导入过自动跳过)"
-
-  if [ "${MYSQL_MULTIHOST:-0}" = "1" ]; then
-    # 多机 MySQL: 主库在远端节点, 主部署机用客户端镜像走网络导入;
-    # 没有任何导表任务时(db 不含 nacos/xxljob)不需要客户端镜像, 不应因此中断部署
-    if [ "${NACOS_IMPORT:-0}" = "1" ] && [ "$NACOS_DB_MODE" = "local" ]; then
-      [ -n "$MYSQL_CLIENT_IMG" ] || die "多机 MySQL 导表缺少 mysql 客户端镜像, 请重新打包"
-      R_HOST="$NACOS_DB_HOST_IMPORT"; R_PORT="$NACOS_DB_PORT"; R_USER="$NACOS_DB_USER"; R_PASS="$NACOS_DB_PASSWORD"
-      sql="$BASE_DIR/$NACOS_SQL"; schema="$NACOS_SCHEMA"
-      cnt=$(remote_query "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$schema';" 2>/dev/null || echo 0)
-      if [ "${cnt:-0}" -gt 0 ]; then
-        log "Nacos 库($schema)已有表, 跳过导入"
-      else
-        remote_import "$sql" && log "Nacos SQL 已导入多机主库 $R_HOST:$R_PORT/$schema" \
-          || warn "Nacos SQL 导入报错, 请人工核对(若为表已存在告警可忽略)"
-      fi
-    fi
-    if [ "${XXL_IMPORT:-0}" = "1" ] && [ "$XXL_DB_MODE" = "local" ]; then
-      [ -n "$MYSQL_CLIENT_IMG" ] || die "多机 MySQL 导表缺少 mysql 客户端镜像, 请重新打包"
-      R_HOST="$XXL_DB_HOST_IMPORT"; R_PORT="$XXL_DB_PORT"; R_USER="$XXL_DB_USER"; R_PASS="$XXL_DB_PASSWORD"
-      sql="$BASE_DIR/$XXL_SQL"; schema="$XXL_SCHEMA"
-      cnt=$(remote_query "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$schema';" 2>/dev/null || echo 0)
-      if [ "${cnt:-0}" -gt 0 ]; then
-        log "XXL-Job 库($schema)已有表, 跳过建表导入"
-      else
-        remote_import "$sql" && log "XXL-Job SQL 已导入多机主库 $R_HOST:$R_PORT/$schema" \
-          || warn "XXL-Job SQL 导入报错, 请人工核对"
-      fi
-      apply_xxl_upgrades_remote
-    fi
-    return 0
-  fi
 
   if [ "${NACOS_IMPORT:-0}" = "1" ] && [ "$NACOS_DB_MODE" = "local" ]; then
     svc="$LOCAL_MYSQL_SVC"; sql="$BASE_DIR/$NACOS_SQL"; schema="$NACOS_SCHEMA"
@@ -1026,7 +1100,8 @@ setup_one_replication() { # <svc> 对某一代 MySQL 配置主从
 
 setup_mysql_replication() {
   if [ "${MYSQL_MULTIHOST:-0}" = "1" ]; then
-    log "MySQL 主从为多机部署: 复制关系已由各节点 install-node.sh 自动建立, 跳过本机配置"
+    # 复制关系由 distribute.sh -> 各节点 install-node.sh 的初始化 SQL 建立(主库建 repl 账号, 从库 CHANGE REPLICATION SOURCE)
+    log "MySQL 主从为多机部署: 复制关系由节点安装脚本建立, 本机不参与 (节点安装状态见下方摘要)"
     return 0
   fi
   local svc topo
@@ -1340,6 +1415,16 @@ write_report() { # $1=本机IP
   else
     rpt "  $(T '未执行' 'not executed')"
   fi
+  # 多机节点安装结果(与部署摘要同源: nodes/.install-status)
+  if [ -f "$DEPLOY_DIR/nodes/.install-status" ]; then
+    local nst nname ntxt
+    rpt ""
+    rpt "  $(T '多机节点安装结果' 'Multi-host node install results'):"
+    while IFS='|' read -r nst nname ntxt; do
+      [ -n "${nname:-}" ] || continue
+      if [ "$nst" = "ok" ]; then rpt "    ✓ $nname ($ntxt)"; else rpt "    ✗ $nname ($ntxt)"; fi
+    done < "$DEPLOY_DIR/nodes/.install-status"
+  fi
   rpt ""
   rpt "----------------------------------------------------------------"
   rpt "$(T '三、日常运维命令(在' '3. Daily operations (run inside') $DEPLOY_DIR$(T ' 下执行)' ')')"
@@ -1405,6 +1490,28 @@ summary() {
     line="${line//__NODE_IP__/$ip}"
     echo "  $line"
   done
+  # 多机节点安装结果(distribute.sh 落盘 nodes/.install-status; 单机包无此文件则整块不显示)
+  if [ -f "$DEPLOY_DIR/nodes/.install-status" ]; then
+    echo
+    if [ "${NODES_FAILED:-0}" = "0" ]; then
+      echo -e "  ${GREEN}$(T '多机节点' 'Multi-host nodes')${NC}"
+    else
+      echo -e "  ${RED}$(T '多机节点(部分未成功)' 'Multi-host nodes (some failed)')${NC}"
+    fi
+    local nl nst nname ntxt failed_names=""
+    while IFS='|' read -r nst nname ntxt; do
+      [ -n "${nname:-}" ] || continue
+      if [ "$nst" = "ok" ]; then
+        echo -e "    ${GREEN}✓${NC} $nname ($ntxt)"
+      else
+        echo -e "    ${RED}✗${NC} $nname ($ntxt)"
+        failed_names="$failed_names $nname"
+      fi
+    done < "$DEPLOY_DIR/nodes/.install-status"
+    if [ -n "$failed_names" ]; then
+      echo -e "    ${YELLOW}$(T '补装失败节点' 'Re-install failed nodes')${NC}: ./distribute.sh$failed_names"
+    fi
+  fi
   if [ -n "${HEALTH_LINES+x}" ]; then
     echo
     if [ "${HEALTH_BAD:-0}" -eq 0 ]; then
@@ -1518,7 +1625,9 @@ main() {
   apply_sysctl
   prepare_deploy_dir
   install_backup
+  install_nodes
   import_sql_external
+  import_sql_multihost
   startup
   import_sql_local
   setup_kafka_auth

@@ -493,6 +493,9 @@ def gen_node_install_sh(cfg, node):
     return _render_tpl("install_node.sh.tpl", {
         "NAME": bash_quote(node["name"]),
         "JAVA_SH": _java_install_sh(node),
+        # Docker 自举段用: data-root 与主部署机同源(deploy.sh 的 write_daemon_json 同口径);
+        # get 兜底: 最小化 cfg(部分测试/旧配置)无该键时回落 docker 默认根
+        "DDROOT": bash_quote(cfg.get("docker_data_root") or "/var/lib/docker"),
         # 空 health_wait 时渲染 ("") 占位: bash 4.2 set -u 下 () 数组展开会 unbound variable
         "HEALTH_WAIT": " ".join(bash_quote(n) for n in node["health_wait"]) or '""',
         "DATA_DIRS": " ".join(bash_quote(d) for d in node["data_dirs"]),
@@ -509,13 +512,17 @@ def gen_distribute_sh(cfg, nodes, catalog):
     arch = cfg["arch"]
     pkg_sub = "x86_64" if arch == "amd64" else "aarch64"
     # 安全: SSH 密码绝不写进包(distribute.sh 会被复制到任意节点/留档)。
-    # NODES 第 5 段保留为空占位以兼容模板; 部署时在控制面用环境变量
-    # MW_SSH_PASSWORD 统一注入, 或直接使用免密(推荐)。
+    # NODES 第 5 段保留为空占位以兼容模板; 部署时认证顺序: 免密 -> MW_SSH_PASSWORD 注入 ->
+    # 交互输一次密码(自动推公钥转免密, sshpass 从包内 packages/<架构>/ 补装)。
     nodes_str = " ".join(bash_quote("%s|%s|%s|%d|" % (
         n["name"], n["server"]["user"], n["server"]["ip"],
         n["server"]["ssh"])) for n in nodes)
+    # Java 物料在包根 java/ 共享单份( nodes/<名>/java 不存在), 分发按需传输:
+    # 只有 java 目标节点(纯 Java / 混合)才拷贝/传输 java/, 空则渲染 "" 占位(空数组 set -u 兼容)
+    java_nodes = " ".join(bash_quote(n["name"]) for n in nodes if n["java_versions"])
     return _render_tpl("distribute.sh.tpl", {
         "NODES": nodes_str,
         "DEPLOY_DIR": bash_quote(cfg["deploy_dir"]),
         "PKG_SUB": pkg_sub,
+        "JAVA_NODES": java_nodes or '""',
     })

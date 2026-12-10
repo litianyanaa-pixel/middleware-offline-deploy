@@ -974,6 +974,121 @@ def ensure_charts(ccat, kube_ver, cni_type, arch=ARCH, storage=None, progress_cb
     return downloaded / 1048576, failed
 
 
+# ------------------------------------------------------------------ sshpass (多机分发物料)
+# 多机部署: 部署机 distribute.sh 要"交互输一次密码 -> 推公钥转免密", 密码登录依赖 sshpass;
+# 离线部署机装不了 sshpass, 必须随包分发。上游无官方静态二进制, 取 EPEL7 rpm 提取 ELF
+# (glibc 2.17 编译, CentOS 7 及以上全兼容); 纯 stdlib 解包(xz/gzip cpio), 不依赖 Docker/rpm 工具链。
+
+SSHPASS_SOURCES = {
+    # rpm 直链(文件名锁版本, 换版本需核对各镜像的实际文件名)
+    "amd64": [
+        "https://mirrors.aliyun.com/epel/7/x86_64/Packages/s/sshpass-1.06-1.el7.x86_64.rpm",
+        "https://mirrors.huaweicloud.com/epel/7/x86_64/Packages/s/sshpass-1.06-1.el7.x86_64.rpm",
+        "https://archives.fedoraproject.org/pub/archive/epel/7/x86_64/Packages/s/sshpass-1.06-1.el7.x86_64.rpm",
+    ],
+    "arm64": [
+        "https://mirrors.aliyun.com/epel/7/aarch64/Packages/s/sshpass-1.06-1.el7.aarch64.rpm",
+        "https://mirrors.huaweicloud.com/epel/7/aarch64/Packages/s/sshpass-1.06-1.el7.aarch64.rpm",
+        "https://archives.fedoraproject.org/pub/archive/epel/7/aarch64/Packages/s/sshpass-1.06-1.el7.aarch64.rpm",
+    ],
+}
+SSHPASS_MEMBER = "usr/bin/sshpass"
+
+
+def sshpass_warehouse_path(arch, catalog=None):
+    """versions.json sshpass.packages.<arch> 登记的仓库路径"""
+    rel = ((catalog or load_catalog()).get("sshpass") or {}).get("packages", {}).get(arch)
+    if not rel:
+        raise FileNotFoundError("versions.json 缺少 sshpass.packages.%s 物料登记" % arch)
+    return BASE_DIR / rel
+
+
+def _rpm_payload_decompress(data: bytes) -> bytes:
+    """rpm 文件 = lead + 头部 + 压缩 cpio payload; 扫描前 64KB 找 xz/gzip magic 后解压"""
+    import lzma
+    import zlib
+    xz = data.find(b"\xfd7zXZ\x00", 0, 65536)
+    if xz >= 0:
+        return lzma.LZMADecompressor(format=lzma.FORMAT_XZ).decompress(data[xz:])
+    gz = data.find(b"\x1f\x8b\x08", 0, 65536)
+    if gz >= 0:
+        return zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(data[gz:])
+    raise ValueError("rpm 内未找到 xz/gzip 压缩流(可能为 zstd 等不支持的压缩代)")
+
+
+def _cpio_newc_members(payload: bytes):
+    """迭代 cpio newc 记录 -> (name, data); 遇 TRAILER!!! 结束"""
+    pos, n = 0, len(payload)
+    while pos + 110 <= n:
+        if payload[pos:pos + 6] != b"070701":
+            if payload[pos] == 0:          # 记录间 4 字节对齐的填充零
+                pos += 1
+                continue
+            raise ValueError("cpio newc 记录魔数不符 @%d" % pos)
+        fields = [int(payload[pos + 6 + i * 8: pos + 14 + i * 8], 16) for i in range(13)]
+        filesize, namesize = fields[6], fields[11]
+        name_off = pos + 110
+        name = payload[name_off:name_off + namesize].rstrip(b"\x00").decode("utf-8", "replace")
+        data_off = (name_off + namesize + 3) & ~3
+        data = payload[data_off:data_off + filesize]
+        pos = (data_off + filesize + 3) & ~3
+        if name == "TRAILER!!!":
+            return
+        yield name, data
+
+
+def extract_sshpass_from_rpm(rpm_path) -> bytes:
+    """从 rpm 提取 usr/bin/sshpass ELF 二进制"""
+    payload = _rpm_payload_decompress(Path(rpm_path).read_bytes())
+    for name, data in _cpio_newc_members(payload):
+        if name.lstrip("./") == SSHPASS_MEMBER or name == SSHPASS_MEMBER:
+            if not data.startswith(b"\x7fELF"):
+                raise ValueError("提取到的 sshpass 不是 ELF 二进制: %d bytes" % len(data))
+            return data
+    raise LookupError("rpm 内未找到 %s" % SSHPASS_MEMBER)
+
+
+def sshpass_ok(arch, catalog=None):
+    """仓库内 sshpass 二进制是否就绪(有效 ELF 且非空)"""
+    try:
+        p = sshpass_warehouse_path(arch, catalog)
+    except FileNotFoundError:
+        return False
+    return p.is_file() and p.stat().st_size > 1000 and p.read_bytes()[:4] == b"\x7fELF"
+
+
+def ensure_sshpass(arch, catalog=None, progress_cb=None, abort_check=None):
+    """补齐仓库内 sshpass 二进制(多源下载 rpm -> 提取 ELF -> 原子落盘)。
+    已就绪返回 'cached'; 下载成功返回 'downloaded'; 失败抛 RuntimeError。
+    可被打包器在 pack 时调用实现自动补料。"""
+    out = sshpass_warehouse_path(arch, catalog)
+    if sshpass_ok(arch, catalog):
+        return "cached"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp_rpm = Path(tempfile.gettempdir()) / ("sshpass-%s.el7.rpm" % arch)
+    for url in SSHPASS_SOURCES.get(arch, []):
+        if abort_check:
+            abort_check()
+        if progress_cb:
+            progress_cb("src", "sshpass(%s) <- %s" % (arch, _host_of(url)), 1, 1)
+        try:
+            if fetch_simple(url, tmp_rpm, timeout=120, abort_check=abort_check) and tmp_rpm.is_file() \
+                    and tmp_rpm.stat().st_size > 10000:
+                blob = extract_sshpass_from_rpm(tmp_rpm)
+                tmp = out.with_name(out.name + ".tmp")
+                tmp.write_bytes(blob)
+                tmp.replace(out)
+                try:
+                    tmp_rpm.unlink()
+                except OSError:
+                    pass
+                info("sshpass(%s) 提取完成 -> %s (%d bytes)" % (arch, out, len(blob)))
+                return "downloaded"
+        except Exception as e:
+            warn("sshpass 源失败 %s: %s" % (_host_of(url), e))
+    raise RuntimeError("sshpass(%s) 下载/提取失败(源: %s)" % (arch, len(SSHPASS_SOURCES.get(arch, []))))
+
+
 # ------------------------------------------------------------------ CLI commands
 
 def cmd_images(ccat, kube_version="", cni_type="flannel"):
@@ -1014,6 +1129,12 @@ def cmd_check(ccat, kube_version=""):
         d_dir = BASE_DIR / ccat["os_packages_dir"].format(distro=distro, arch=arch)
         n = len(list(d_dir.glob("*.deb"))) + len(list(d_dir.glob("*.rpm"))) if d_dir.is_dir() else 0
         print(f"  [{'就绪' if n else '可选'}] OS 依赖包 {distro}: {n} 个包" + ("" if n else f"  (按需, {d_dir})"))
+    for a in ("amd64", "arm64"):
+        try:
+            mark(sshpass_ok(a, ccat), f"sshpass 二进制 ({a}, 多机免密自动配置)",
+                 str(sshpass_warehouse_path(a, ccat).parent))
+        except FileNotFoundError:
+            mark(False, f"sshpass 二进制 ({a})", "versions.json 缺少 sshpass.packages 登记")
     return ok
 
 
@@ -1027,6 +1148,13 @@ def cmd_download(ccat, kube_version="", upgrade_to=""):
     if failed:
         die(f"{len(failed)} 个组件下载失败: {failed} (网络恢复后重跑 --download)")
     print(f"== 二进制物料齐备 (本次下载 {downloaded/1048576:.0f} MB) ==")
+    # sshpass(多机分发用, 双架构一并备齐): rpm 下载 + 提取 ELF
+    for a in ("amd64", "arm64"):
+        try:
+            st = ensure_sshpass(a, ccat)
+            print(f"[OK ] sshpass ({a}): {st}")
+        except RuntimeError as e:
+            die(f"sshpass ({a}) 补料失败: {e}")
 
 
 def cmd_os_packages(ccat, distros):

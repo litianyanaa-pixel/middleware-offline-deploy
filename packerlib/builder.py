@@ -71,6 +71,9 @@ BUNDLE_README = """\
   tar -xzf {bundle}.tar.gz
   cd {bundle}
   ./deploy.sh
+  (多机包自动分发安装 nodes/ 各节点: 数据库节点先装并导表, 再启动本机服务;
+   节点未配免密时会提示输入一次 SSH 密码并自动转免密, 无人值守可先 export MW_SSH_PASSWORD='...',
+   MW_SKIP_NODES=1 可跳过自动分发改为手工 ./distribute.sh)
 
 ## 完整性校验(可选, 建议传输后先校验)
   把 {bundle}.tar.gz 与 {bundle}.tar.gz.sha256 放同一目录, 执行:
@@ -79,13 +82,14 @@ BUNDLE_README = """\
 
 ## 说明
 - 全部部署参数(中间件/端口/密码/数据库/目录)在 manifest.sh, 服务器上零交互
-- 脚本幂等, 可重复执行(已导入的库表会自动跳过)
+- 脚本幂等, 可重复执行(已导入的库表会自动跳过; 节点安装可重跑补装)
 - docker-compose.yml 与 .env 会复制到部署目录 {deploy_dir}; 数据/日志/配置全部持久化在该目录
 - 重复部署时旧的 docker-compose.yml/.env 会自动备份到包目录 backup/<时间戳>/
 - 账号密码见 .env (部署后位于 {deploy_dir}/.env)
 - ⚠ 包内 manifest.sh/.env/cluster/inventory.yaml/cluster/config.yaml 含明文密码
   (SSH/中间件/私有仓库凭据, 已按 0o600 生成), 请勿经不可信渠道传输; 集群部署后可执行
   chmod 600 cluster/inventory.yaml cluster/config.yaml 进一步收紧
+  (节点 SSH 密码不在其列: 永不写入包, 部署时交互输入或经 MW_SSH_PASSWORD 注入)
 - 目标架构: {arch}; 项目: {project}; 生成时间: {ts}
 """
 
@@ -254,6 +258,13 @@ def materials_preview(cfg, catalog, nodes=None):
                 continue
             seen.add(rel)
             add("中间件镜像", ref, (BASE_DIR / rel).is_file(), ["docker pull(国内源候选)"])
+    if nodes:
+        sp_rel = (catalog.get("sshpass") or {}).get("packages", {}).get(arch)
+        if sp_rel:
+            add("部署工具", Path(sp_rel).name, (BASE_DIR / sp_rel).is_file(),
+                ["python prepare_cluster.py --download"],
+                note="多机分发用: 部署机输一次密码自动推公钥转免密|for one-time password + auto key setup "
+                     "on the deploy machine; missing: python prepare_cluster.py --download")
     cached_n = sum(1 for r in rows if r["cached"])
     return {"rows": rows, "cached_n": cached_n, "total": len(rows)}
 
@@ -331,6 +342,13 @@ def pack(cfg, catalog, out_dir=None, progress=None):
             ("%s/packages/%s/%s" % (bundle_name, pkg_sub, Path(catalog["compose"]["packages"][arch]).name),
              BASE_DIR / catalog["compose"]["packages"][arch]),
         ]
+    if nodes:
+        # sshpass 随包分发: 部署机(离线机)装不了 sshpass, 而"交互输一次密码 -> 推公钥转免密"必需;
+        # distribute.sh 检测系统无 sshpass 时自动从包内补装到 ~/.local/bin
+        sshpass_rel = (catalog.get("sshpass") or {}).get("packages", {}).get(arch)
+        if sshpass_rel:
+            big_files.append(("%s/packages/%s/%s" % (bundle_name, pkg_sub, Path(sshpass_rel).name),
+                              BASE_DIR / sshpass_rel))
     _mirror_tars = []
     for fname, rel, _ in gen_images_txt(cfg, catalog):
         big_files.append(("%s/images/%s" % (bundle_name, fname), BASE_DIR / rel))
@@ -485,6 +503,19 @@ def pack(cfg, catalog, out_dir=None, progress=None):
         if mw_failed:
             warns.append("中间件镜像拉取失败: %s|Failed to pull middleware images: %s"
                          % (", ".join(mw_failed), ", ".join(mw_failed)))
+    # sshpass(多机节点必需)缺失时打包机自动补料: rpm 下载 + 提取 ELF; 仍缺则由下方复检报错
+    if nodes:
+        sshpass_rel = (catalog.get("sshpass") or {}).get("packages", {}).get(arch)
+        if sshpass_rel and not (BASE_DIR / sshpass_rel).is_file():
+            try:
+                pm2 = _prepare_module()
+                st = pm2.ensure_sshpass(arch, catalog)
+                if st == "downloaded":
+                    warns.append("已自动下载并提取 sshpass 二进制(多机免密自动配置)|"
+                                 "sshpass binary auto-downloaded for passwordless node setup")
+            except Exception as e:
+                warns.append("sshpass 自动补料失败: %s (可手工: python prepare_cluster.py --download)|%s"
+                             % (e, e))
     # 仓库文件存在性复检(缺失镜像已尝试自动拉取; docker/compose 安装包无自动下载途径)
     mw_missing = check_warehouse(cfg, catalog)
     if mw_missing:
@@ -710,13 +741,15 @@ def pack(cfg, catalog, out_dir=None, progress=None):
                                     0o600))
         small_files.append(("%s/distribute.sh" % bundle_name,
                             gen_distribute_sh(cfg, nodes, catalog).encode("utf-8"), 0o755))
-        warns += ["多机部署: 打包完成后请检查 nodes/ 各节点配置, 在主部署机执行 ./distribute.sh 分发安装"
-                  "|Multi-host: review nodes/ configs, then run ./distribute.sh on the main host"]
+        warns += ["多机部署: 打包完成后请检查 nodes/ 各节点配置; 服务器上 ./deploy.sh 会自动分发安装各节点"
+                  "(先库后服务), 无需再手工执行 ./distribute.sh|"
+                  "Multi-host: review nodes/ configs; on the server ./deploy.sh auto-runs ./distribute.sh "
+                  "(database nodes before services), no manual step needed"]
         if any(s.get("password") for s in (cfg.get("servers") or [])):
-            warns += ["服务器池填写了 SSH 密码, 密码不随包分发; 部署时在控制面执行 "
-                      "export MW_SSH_PASSWORD='...' 后再运行 ./distribute.sh (推荐改用免密)|"
-                      "SSH passwords are not bundled; export MW_SSH_PASSWORD='...' before running "
-                      "./distribute.sh (passwordless SSH is recommended)"]
+            warns += ["服务器池填写的 SSH 密码不随包分发(仅保存在本打包器); 首次部署 deploy.sh 分发节点时"
+                      "会提示输入一次密码并自动配置免密, 无人值守可在部署前 export MW_SSH_PASSWORD='...'|"
+                      "Server-pool SSH passwords are NOT bundled; at deploy time distribute.sh asks for the "
+                      "password once and sets up passwordless SSH, or export MW_SSH_PASSWORD='...' for unattended runs"]
     if cluster_on:
         warns += ["包内含 K8s 集群: 服务器上 ./deploy.sh 会先部署集群(多节点 SSH, 耗时较长)再继续中间件部分"
                   "|Bundle includes a K8s cluster: ./deploy.sh provisions the cluster first (multi-node SSH, slow), then middleware"]

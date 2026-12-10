@@ -74,8 +74,9 @@ def proxysql_preview(cfg):
     return "\n\n".join(blocks)
 
 
-def start_pack_async(cfg, catalog):
-    """后台线程打包, 避免大包时 HTTP 请求挂住; 返回是否成功启动"""
+def start_pack_async(cfg, catalog, out_dir=None):
+    """后台线程打包, 避免大包时 HTTP 请求挂住; 返回是否成功启动
+    (out_dir: 产物输出目录, 默认 dist/; MCP 接口透传, Web 界面不传)"""
     prog = PACK_STATE["prog"]
     if prog is not None and prog.running:
         return False
@@ -91,7 +92,7 @@ def start_pack_async(cfg, catalog):
         rec_prog = store.LoggedProgress(prog, pack_id) if pack_id else prog
         t0 = time.time()
         try:
-            result = pack(cfg, catalog, progress=rec_prog)
+            result = pack(cfg, catalog, out_dir=out_dir, progress=rec_prog)
             if pack_id:
                 store.record_finish(pack_id, result, time.time() - t0)
                 # 物料快照: 打包成功后定格「用了仓库里哪些文件」; helper 内部逐段

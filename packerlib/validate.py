@@ -10,7 +10,7 @@ from .contract import SCHEMA_VERSION
 from .paths import BASE_DIR, WAREHOUSE
 from .yamlcompat import safe_load as yaml_safe_load
 from .util import (LINUX_PATH_RE, MIRROR_RE, PASSWORD_RE, PROJECT_RE, USERNAME_RE,
-                   WEBHOOK_RE, PackError, is_multihost, master_server_ip,
+                   WEBHOOK_RE, PackError, has_multihost, is_multihost, master_server_ip,
                    svc_images_rel, tr, valid_ipv4)
 
 
@@ -876,9 +876,13 @@ def validate_config(cfg, catalog):
     cfg["backup"] = {"dir": bdir.rstrip("/"), "engines": norm_eng}
 
     # ---- Nginx 反向代理向导(勾选 NGINX 才生效) ----
+    # 未勾选 NGINX 时的残留站点(曾勾选并配置过, 后取消)只忽略+提醒, 不硬错挡预览/打包;
+    # 前端此时反代卡片隐藏, 用户看不到也删不掉这些站点, 硬错等于死局。重新勾选即恢复。
     proxies = cfg.get("proxies") or []
     if proxies and "nginx" not in services:
-        raise PackError("配置了反向代理站点, 但中间件未勾选 NGINX|Reverse-proxy sites configured but NGINX is not selected")
+        warns.append("已配置反向代理站点, 但中间件未勾选 NGINX, 本次忽略; 重新勾选 NGINX 即恢复生效|"
+                     "Reverse-proxy sites present but NGINX is not selected; ignored this pack, they take effect again once NGINX is selected")
+        proxies = []
     norm_px = []
     if proxies:
         # 站点监听端口必须是 nginx 容器内实际映射到的端口(80/443/9000 + 自定义映射的容器端口)
@@ -988,9 +992,13 @@ def validate_config(cfg, catalog):
     cfg["proxies"] = norm_px
 
     # ---- NGINX 子配置(勾选 NGINX 才生效; 用户粘贴的 conf.d 片段, http 上下文) ----
+    # 未勾选 NGINX 时的残留子配置(曾勾选并配置过, 后取消)只忽略+提醒, 不硬错挡预览/打包;
+    # 与上方反代站点同口径: 卡片此时隐藏, 残留数据用户不可见, 硬错等于死局。重新勾选即恢复。
     extra_confs = cfg.get("nginx_extra_confs") or []
     if extra_confs and "nginx" not in services:
-        raise PackError("配置了 NGINX 子配置, 但中间件未勾选 NGINX|NGINX extra configs present but NGINX is not selected")
+        warns.append("已配置 NGINX 子配置, 但中间件未勾选 NGINX, 本次忽略; 重新勾选 NGINX 即恢复生效|"
+                     "NGINX extra configs present but NGINX is not selected; ignored this pack, they take effect again once NGINX is selected")
+        extra_confs = []
     norm_xc = []
     if extra_confs:
         if len(extra_confs) > 50:
@@ -1116,6 +1124,17 @@ def check_warehouse(cfg, catalog):
         missing.append(str(catalog["docker"]["packages"][arch]))
     if not compose_bin.is_file():
         missing.append(str(catalog["compose"]["packages"][arch]))
+    # 多机节点包需要 sshpass(部署机"输一次密码 -> 推公钥转免密"必需; 离线机装不了, 必须随包);
+    # 纯 Java 目标节点也走 distribute.sh 分发, 同样需要
+    nodes_wanted = has_multihost(cfg) or bool(
+        (cfg.get("java") or {}).get("enabled")
+        and any(t != "local" for t in ((cfg.get("java") or {}).get("targets") or [])))
+    if nodes_wanted:
+        sshpass_rel = (catalog.get("sshpass") or {}).get("packages", {}).get(arch)
+        if not sshpass_rel:
+            missing.append("versions.json 缺少 sshpass.packages.%s 物料登记" % arch)
+        elif not (BASE_DIR / sshpass_rel).is_file():
+            missing.append(sshpass_rel)
 
     need_imgs = {}
     kafka_cluster = "kafka" in cfg["services"] and (cfg.get("topology") or {}).get("kafka") == "cluster"

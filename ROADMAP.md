@@ -6,7 +6,7 @@
 
 明文密码是这个项目现在最该补的一条。`builder.py` 写 `manifest.json` 时把 `secrets` 原样落盘，`gen_manifest_sh()`、`gen_env()` 产出的 `manifest.sh` 和 `.env` 也都带明文口令。文件权限已经收到 600，README 也写了分发管控，但包一旦被拷走密码就跟着走。打算给契约加 `contains_plaintext_secrets` 标记和脱敏导出开关，密码行改成部署时由运维注入，或者在发布归档里把含密文件剥掉；XXL-Job 首次登录改密的提醒也补进部署报告。验收：用 fixture 里的口令在产物中 grep 不到，含密文件落盘 600，新增测试断言三个生成函数都不含真实密码值。
 
-`distribute.sh` 的明文 SSH 密码已经清掉了，见最后一节。
+`distribute.sh` 的明文 SSH 密码已经清掉了，见最后一节。2026-12-04 进一步：SSH 密码改为"永不进包 + 部署时交互输一次自动推公钥转免密"（sshpass 随包分发），包的可分享性与凭据安全同时收敛，交互输入的密码仅存内存。
 
 ## 可复现
 
@@ -41,6 +41,7 @@ arm64 的 K8s 集群还被 `validate.py` 一行硬编码挡着，页面也写「
 - 包内契约（`packerlib/contract.py` → `manifest.json` 的 `contract` 字段 + `manifest.sh` 的 bash 投影），配置带 `schema_version`，旧配置自动迁移。
 - `deploy.sh` 的「本次将变更」diff、只读 preflight、`--dry-run`、三态配置覆盖、《部署报告.json》。
 - `distribute.sh` 不再写明文 SSH 密码，改 `MW_SSH_PASSWORD` 或免密。
+- 多机部署一键到底：`deploy.sh` 自动串跑 `distribute.sh`（先库后服务, 多机导表前置到 compose up 之前），未免密节点交互输一次密码自动推公钥转免密，sshpass 随包分发（EPEL7 rpm 提取, `prepare_cluster.py ensure_sshpass`），节点安装结果进部署摘要与报告（`nodes/.install-status`）。
 - 前端 7 项改造 + 浏览器视图/流程测试，本机 Docker 只检测不安装。
 - 17 条生成脚本 golden 基线、参数化真机 e2e 框架、`tools/sync_pages.py` 单一入口。
 - 5 处遗留问题修复（`restore.sh list`、卸载锁、重部署配置覆盖、`__NODE_IP__`、恢复提示）和真机验证。

@@ -18,6 +18,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import packer  # noqa: E402
+import packerlib.validate as _pv  # noqa: E402
+REAL_CHECK_WAREHOUSE = _pv.check_warehouse   # autouse fixture 会替换模块属性, 此处先留原始引用
 
 
 @pytest.fixture(autouse=True)
@@ -493,17 +495,35 @@ def test_multihost_distribute_and_install_scripts(catalog):
     # compose 检查/补装: 本机节点必须走本地分支(否则未配自免密时误报缺失且包内二进制装不上)
     assert "本机缺少 compose" in dist
     assert 'cp "$COMPOSE_BIN" "$HOME/.local/bin/docker-compose"' in dist
-    # 密码节点: 明文密码绝不随包分发, 改由控制面环境变量注入(sshpass 分支仍在)
+    # 密码节点: 明文密码绝不随包分发; 部署时认证顺序 免密 -> MW_SSH_PASSWORD -> 交互输一次(推公钥转免密)
     cfg2 = _mh_cfg(["redis"], {"redis": "sentinel"},
                    {"redis": {"enabled": True, "master": 0, "replicas": [1, 2]}},
                    servers=[{"ip": "10.0.0.11", "password": "S3cret~!"}, {"ip": "10.0.0.12"}, {"ip": "10.0.0.13"}])
     cfg2, _ = packer.validate_config(cfg2, catalog)
     nodes2 = packer.gen_nodes(cfg2, catalog)
     dist2 = packer.gen_distribute_sh(cfg2, nodes2, catalog)
-    assert 'SSHC=(sshpass -e ssh' in dist2
-    assert 'RPASS="$MW_SSH_PASSWORD"' in dist2 and "MW_SSH_PASSWORD" in dist2
     assert "S3cret~!" not in dist2, "SSH 密码不得写进离线包"
-    assert 'SSHC=(ssh -p "$RSSH" -o BatchMode=yes)' in dist2  # node2/3 仍免密
+    assert 'pw="$MW_SSH_PASSWORD"' in dist2 and "MW_SSH_PASSWORD" in dist2      # 无人值守注入
+    assert 'SSHPASS="$pw" "$SSHPASS_CMD" -e ssh' in dist2                       # 密码仅此一用: 推公钥
+    assert "read -rs CACHED_PW" in dist2                                        # 交互输一次(不回显不落盘)
+    assert "ssh-keygen -t ed25519" in dist2                                     # 部署机密钥自动生成
+    assert "grep -qF '$PUBKEY' ~/.ssh/authorized_keys" in dist2                 # 幂等推公钥
+    assert 'SSHC=(ssh -p "$RSSH" -o BatchMode=yes)' in dist2                    # 认证后全程免密
+    assert "sshpass-linux-$PKG_SUB" in dist2                                    # sshpass 随包分发
+    assert 'cp "$SSHPASS_BIN" "$HOME/.local/bin/sshpass"' in dist2              # 系统无则从包内补装
+    assert '[ ! -t 0 ]' in dist2                                                # 非交互终端不卡死, 给出提示
+    assert 'STATUS_FILE="$DEPLOY_DIR/nodes/.install-status"' in dist2           # deploy.sh 摘要数据源
+    assert "record_status" in dist
+    # 节点无 Docker: 传包根 docker-*.tgz 到节点目录由 install-node.sh 自举(不再直接跳过)
+    assert 'DTGZ="$(ls packages/$PKG_SUB/docker-*.tgz 2>/dev/null | head -1 || true)"' in dist
+    assert 'tar czf - -C "$(dirname "$DTGZ")" "$(basename "$DTGZ")"' in dist
+    assert "Docker 离线包已就位" in dist
+    assert "无自举物料" in dist                                                 # 包内缺料时才跳过
+    # 节点侧自举: unit/daemon.json 与主部署机同源, data-root 渲染自 manifest
+    inst2 = packer.gen_node_install_sh(cfg2, nodes2[0])
+    assert "本机未安装 Docker, 自举安装" in inst2
+    assert "ExecStart=/usr/local/bin/dockerd" in inst2
+    assert "DOCKER_DATA_ROOT='/data/docker'" in inst2
     inst = packer.gen_node_install_sh(cfg, nodes[0])
     assert "docker load" in inst and "docker compose up -d" in inst
     assert "BACKUP_CRON" in inst
@@ -535,6 +555,29 @@ def test_multihost_distribute_and_install_scripts(catalog):
 
     # 节点安装脚本必须做镜像源前缀重打标(离线机 compose 按原生短名取镜像)
     assert "retag-mirrors.sh" in inst and "retag-mirrors.sh" in rep_sh
+
+
+def test_check_warehouse_requires_sshpass_for_node_bundles(catalog):
+    """多机/远程 Java 目标节点包必须登记并携带 sshpass 物料(离线机装不了, 部署时自动免密必需);
+    单机包不要求。物料缺失时必须出现在缺失清单里, 与 docker tgz 同等硬报错"""
+    cfg = _mh_cfg(["redis"], {"redis": "sentinel"},
+                  {"redis": {"enabled": True, "master": 0, "replicas": [1, 2]}})
+    cfg, _ = packer.validate_config(cfg, catalog)
+    # 真实物料已入库: 不应报缺失
+    assert not any("sshpass" in m for m in REAL_CHECK_WAREHOUSE(cfg, catalog))
+    # 物料缺失时必须被列出
+    cat_missing = json.loads(json.dumps(catalog))
+    cat_missing["sshpass"]["packages"]["amd64"] = "warehouse/packages/x86_64/sshpass-missing-test"
+    missing = REAL_CHECK_WAREHOUSE(cfg, cat_missing)
+    assert any("sshpass-missing-test" in m for m in missing), missing
+
+    # 纯单机(无多机拓扑, 无远程 Java 目标): 即使物料缺失也不要求
+    solo = dict(cfg)
+    solo["servers"] = []
+    solo["multihost"] = {}
+    solo["java"] = {"enabled": False, "targets": [], "versions": []}
+    missing2 = REAL_CHECK_WAREHOUSE(solo, cat_missing)
+    assert not any("sshpass" in m for m in missing2), missing2
 
 
 def test_topology_custom_ports_preserved(catalog):
@@ -649,13 +692,21 @@ def test_deploy_sh_retag_integration():
     assert sh.index("retag-mirrors.sh") < sh.index('normalize_image "$short"')
 
 
-def test_deploy_sh_retag_integration():
-    """主部署机 deploy.sh 加载镜像后必须调用 retag 脚本再归一化"""
+def test_deploy_sh_self_heals_missing_docker_data_root():
+    """Docker 数据根被手工清理/重挂载后, 运行中的守护进程仍持有旧状态, docker load
+    会报 "stat <数据根>/tmp: no such file or directory" (真机踩坑 2026-12-04)。
+    install_docker 的"已装且跳过"分支必须自愈: 按守护进程实际数据根重建目录并重启"""
     sh = (Path(__file__).resolve().parent.parent / "server" / "deploy.sh").read_text(encoding="utf-8")
-    assert "retag-mirrors.sh" in sh
-    # 调用点必须在 load 循环之后、normalize 之前(顺序错则归一化找不到短名)
-    assert sh.index("retag-mirrors.sh") > sh.index("docker load -i")
-    assert sh.index("retag-mirrors.sh") < sh.index('normalize_image "$short"')
+    a = sh.index("install_docker() {")
+    b = sh.index("#------------------------------- 2. 安装 Docker Compose", a)
+    block = sh[a:b]
+    assert "DockerRootDir" in block                                  # 以守护进程实际根为准
+    assert 'mkdir -p "$actual_root/tmp"' in block                    # 重建目录
+    assert "systemctl restart docker" in block                       # 重启恢复守护进程状态
+    # 自愈必须在"已装 Docker 跳过安装"分支内(return 0 之前), 而非仅全新安装路径
+    assert block.index("数据根") < block.index("return 0")
+    r = subprocess.run([_find_bash(), "-n"], input=sh.encode("utf-8"), capture_output=True)
+    assert r.returncode == 0, r.stderr.decode(errors="replace")
 
 
 def _norm_lf(p):
@@ -773,9 +824,20 @@ def test_java_multihost_nodes_and_scripts(catalog):
     ins_mix = packer.gen_node_install_sh(cfg, by_name["n1"])
     assert "install Java" not in ins_mix   # 英文误写守卫
     assert ins_mix.index("JAVA_VERSIONS=") < ins_mix.index("command -v docker")
-    # 分发脚本: java 目录传输 + 预检条件化
+    # 分发脚本: java 物料在包根 java/(共享单份), 按 JAVA_NODES 名单传输(曾按 nodes/<名>/java 判定,
+    # 名单恒空导致 java 从未传到节点, 节点 cd java 失败被误报成 sha256 校验失败——真机踩坑 2026-12-04)
     dist = packer.gen_distribute_sh(cfg, nodes, catalog)
+    assert "JAVA_NODES=('n1' 'n3')" in dist
     assert "tar czf - -C java ." in dist and "HAS_JAVA" in dist and "HAS_SVCS" in dist
+    assert 'for jn in "${JAVA_NODES[@]}"; do [ "$jn" = "$NAME" ] && HAS_JAVA=1; done' in dist
+    # 无 java 目标时空名单渲染占位符(空数组 set -u 兼容)
+    cfg_nojava = make_cfg(None, services=("redis",))
+    cfg_nojava, _ = packer.validate_config(cfg_nojava, catalog)
+    dist_nojava = packer.gen_distribute_sh(cfg_nojava, [], catalog)
+    assert 'JAVA_NODES=("")' in dist_nojava
+    # 节点侧: java 目录缺失与 sha 不符分开报错(曾笼统 die 误导排障方向)
+    assert "节点目录缺 java/ 物料" in ins_pure
+    assert "sha256sum -c jdk.sha256" in ins_pure
 
 
 def test_java_manifest_vars_local(catalog):
@@ -1317,8 +1379,9 @@ def _main_harness(base, args):
     block = sh[a:b]
     fns = ("verify_bundle_integrity install_java deploy_cluster install_docker install_compose "
            "load_images check_ports apply_sysctl prepare_deploy_dir install_backup "
-           "import_sql_external startup import_sql_local setup_kafka_auth setup_kibana_user "
-           "setup_mysql_replication health_check summary contract_save_baseline preflight contract_diff")
+           "install_nodes import_sql_external import_sql_multihost startup import_sql_local "
+           "setup_kafka_auth setup_kibana_user setup_mysql_replication health_check summary "
+           "contract_save_baseline preflight contract_diff")
     lines = ["#!/usr/bin/env bash", "set -euo pipefail",
              "DRY_RUN=0",   # 真实脚本由契约消费段初始化
              'T() { printf "%s" "$1"; }', 'hr() { :; }',
@@ -1337,14 +1400,59 @@ def test_deploy_dry_run_skips_all_deploy_steps(tmp_path):
     assert dry.returncode == 0, dry.stdout + dry.stderr
     for fn in ("verify_bundle_integrity", "preflight", "contract_diff", "check_ports"):
         assert "STEP:" + fn in dry.stdout
-    for fn in ("install_docker", "startup", "summary", "contract_save_baseline", "prepare_deploy_dir"):
+    for fn in ("install_docker", "startup", "summary", "contract_save_baseline", "prepare_deploy_dir",
+               "install_nodes", "import_sql_multihost"):
         assert "STEP:" + fn not in dry.stdout, "dry-run 不应执行 " + fn
     assert "dry-run 完成" in dry.stdout
 
     full = _bash(_main_harness(base, []), base)
     assert full.returncode == 0, full.stdout + full.stderr
-    for fn in ("install_docker", "prepare_deploy_dir", "startup", "summary", "contract_save_baseline"):
+    for fn in ("install_docker", "prepare_deploy_dir", "startup", "summary", "contract_save_baseline",
+               "install_nodes", "import_sql_multihost"):
         assert "STEP:" + fn in full.stdout
+
+
+def test_deploy_main_orders_database_before_services(tmp_path):
+    """先库后服务: 节点分发(install_nodes)与多机主库导表(import_sql_multihost)必须先于 startup,
+    nacos/xxl-job 首启时库和表才已就绪(真机踩坑: 旧顺序先起服务后导表, 主库未装导致全链失败)"""
+    base = tmp_path / "bundle"
+    base.mkdir()
+    full = _bash(_main_harness(base, []), base)
+    assert full.returncode == 0, full.stdout + full.stderr
+    order = [l.split("STEP:", 1)[1].strip() for l in full.stdout.splitlines() if l.startswith("STEP:")]
+    for earlier, later in (("install_backup", "install_nodes"),
+                           ("install_nodes", "import_sql_multihost"),
+                           ("import_sql_external", "import_sql_multihost"),
+                           ("import_sql_multihost", "startup"),
+                           ("startup", "import_sql_local")):
+        assert order.index(earlier) < order.index(later), "main() 顺序错误: %s 必须先于 %s" % (earlier, later)
+
+
+def test_import_sql_local_guarded_in_multihost():
+    """多机形态无本地库: import_sql_local 必须在探活前直接返回。
+    此守卫曾随 import_sql_multihost 拆分丢失, 多机部署误入单机分支后拿空容器名
+    做鉴权探活, 超时 die 中断部署 (真机踩坑 2026-12-04: '等待  可用(账号鉴权)')"""
+    sh = (Path(__file__).resolve().parent.parent / "server" / "deploy.sh").read_text(encoding="utf-8")
+    a = sh.index("import_sql_local() {")
+    b = sh.index("#------------------------------- MySQL 主从", a)
+    block = sh[a:b]
+    guard = block.index("[ \"${MYSQL_MULTIHOST:-0}\" = \"1\" ] && return 0")
+    assert guard < block.index("wait_mysql_ready"), "多机守卫必须在任何本地探活之前"
+
+
+def test_prepare_deploy_dir_fixes_dir_occupied_file_mounts():
+    """docker 对缺失的文件挂载点会自动建目录, 残留目录让单文件挂载永久报
+    "not a directory: trying to mount a directory onto a file"
+    (真机踩坑 2026-12-04: nginx/nginx.conf 成目录, nginx 两轮反复重启)。
+    prepare_deploy_dir 必须双层纠正: conf 桥接遇目录占用先删后落 + compose 单文件挂载全量核对"""
+    sh = (Path(__file__).resolve().parent.parent / "server" / "deploy.sh").read_text(encoding="utf-8")
+    a = sh.index("prepare_deploy_dir() {")
+    b = sh.index("install_backup() {", a)
+    block = sh[a:b]
+    assert block.count("纠正目录占用的文件挂载点") >= 2, "需要桥接层与 compose 扫描层两处纠正"
+    # compose 扫描只认 ./路径:容器路径 的单文件形态; 包内无物料的不动(可能是目录挂载)
+    assert 'grep -E "^[[:space:]]*-[[:space:]]+\\./[^ :]+"' in block
+    assert "[ -f \"$BASE_DIR/conf/$mnt_rel\" ]" in block
 
 
 def test_plugin_docs_declare_conf_files_and_bash_quote():
@@ -1730,10 +1838,11 @@ def test_nginx_extra_confs_validate_and_normalize(catalog):
     with pytest.raises(PackError, match="二进制"):
         packer.validate_config(make_cfg(None, services=("nginx",),
                                         nginx_extra_confs=[{"name": "a", "content": "x\x00y"}]), catalog)
-    # 未勾选 NGINX
-    with pytest.raises(PackError, match="未勾选 NGINX"):
-        packer.validate_config(make_cfg(None, services=("redis",),
+    # 未勾选 NGINX: 残留子配置不再硬错挡预览(曾勾选配置过后取消的场景), 忽略归一为 [] 并提醒
+    cfgx, warnsx = packer.validate_config(make_cfg(None, services=("redis",),
                                         nginx_extra_confs=[{"name": "a", "content": "x"}]), catalog)
+    assert cfgx["nginx_extra_confs"] == [], "未勾选 NGINX 时残留子配置应被忽略"
+    assert any("未勾选 NGINX" in w for w in warnsx), "忽略残留子配置必须给出提醒"
     # 花括号不配对只提醒不阻断; 注释里的花括号不计入
     cfg2, warns = packer.validate_config(make_cfg(None, services=("nginx",), nginx_extra_confs=[
         {"name": "half", "content": "# 注释 { 不计\nlocation / { try_files $uri =404; }"}]), catalog)
@@ -1894,7 +2003,8 @@ def test_mysql_client_shim_lifecycle(tmp_path):
     h = tmp_path / "_shim_harness.sh"
     head = ["#!/usr/bin/env bash", "set -euo pipefail",
             'log() { echo "LOG:$*"; }', 'warn() { echo "WARN:$*"; }', block]
-    h.write_text("\n".join(head) + "\n", encoding="utf-8", newline="\n")
+    # 切片只含函数定义(调用点在 prepare_deploy_dir 内, 位于切片锚点之后), 追加一次显式调用
+    h.write_text("\n".join(head) + "\ninstall_mysql_client_shims\n", encoding="utf-8", newline="\n")
 
     def run():
         return subprocess.run([BASH, str(h)], capture_output=True, text=True,
@@ -1984,6 +2094,14 @@ def test_proxy_listen_invalid_value_raises_packerror(catalog):
         {"server_name": "a.example.com", "listen": "80a", "mode": "proxy"}])
     with pytest.raises(PackError, match="监听端口不合法"):
         packer.validate_config(cfg, catalog)
+
+
+def test_proxy_sites_ignored_when_nginx_unchecked(catalog):
+    """未勾选 NGINX 时残留反代站点(曾勾选配置过后取消)忽略归一为 [] 并提醒, 不硬错挡预览"""
+    cfg, warns = packer.validate_config(make_cfg(None, services=("redis",), proxies=[
+        {"server_name": "a.example.com", "listen": 80, "mode": "proxy"}]), catalog)
+    assert cfg["proxies"] == [], "未勾选 NGINX 时残留反代站点应被忽略"
+    assert any("未勾选 NGINX" in w for w in warns), "忽略残留反代站点必须给出提醒"
 
 
 def test_appjs_port_values_escaped():

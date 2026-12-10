@@ -65,19 +65,19 @@
     },
     {
       "name": "multi.node_install.db-master",
-      "sha256": "f908563b673479d8f741cdd86d0ce6b5693548b2fe9c393feadb1105be3097be",
+      "sha256": "912b7c94423d11943996f3863cc7d29db47aa102995536c4d0ca6c2fc94df34a",
       "desc": "B 多机 节点 db-master / packer.gen_node_install_sh",
       "file": "multi.node_install.db-master.txt"
     },
     {
       "name": "multi.node_install.db-replica",
-      "sha256": "703ce47449ce16ec4ae051b10293b6900f296b6544f955c6c2952fa6d4fd96bc",
+      "sha256": "b4743cd4ce023f547b1a9fffd23e3c94624dc3e9e98227679938c3b6779800ae",
       "desc": "B 多机 节点 db-replica / packer.gen_node_install_sh",
       "file": "multi.node_install.db-replica.txt"
     },
     {
       "name": "multi.distribute_sh",
-      "sha256": "e9ab836ee4b94f18737fc866d124d434ae6f921443d07f6fd67fdc7d136b2da3",
+      "sha256": "5ef9549cfbe87412762659d43f30fe7116d061bb7b0dd044530453792103f92a",
       "desc": "B 多机 / packer.gen_distribute_sh (含固定 SSH 密码)",
       "file": "multi.distribute_sh.txt"
     },
@@ -95,13 +95,13 @@
     },
     {
       "name": "java.node_install.java-only",
-      "sha256": "4a5cbb9cf1e5c58113bdae0b629c8c0b444dd662637eb0f5cb4811a160008d19",
+      "sha256": "0ab0180fde55d4d280b9d9aaa044f33857e1204e6447f914993c6f67be9a7d24",
       "desc": "C 纯 Java 节点 java-only / packer.gen_node_install_sh (_java_only 分支)",
       "file": "java.node_install.java-only.txt"
     },
     {
       "name": "java.distribute_sh",
-      "sha256": "057b255d3608f14313fa205ada875ea3812ff4df1e4b2a4018d88bbd4e2a7db7",
+      "sha256": "fe37c1975a4ee3aa66537ad2ba80225add5882724a0c95cbef72122a62d698ac",
       "desc": "C 纯 Java 节点 / packer.gen_distribute_sh",
       "file": "java.distribute_sh.txt"
     }

@@ -12,7 +12,9 @@ JAVA_VERSIONS=(jdk8 jdk17)
 JAVA_DEFAULT=jdk17
 if [ ${#JAVA_VERSIONS[@]} -gt 0 ]; then
   log "安装 Java 运行时..."
-  ( cd java 2>/dev/null && sha256sum -c jdk.sha256 --quiet ) || die "Java 包 sha256 校验失败 (java/jdk.sha256)"
+  # cd 失败(物料没传到节点)与哈希不符分开报: 曾因笼统 die 把"java/ 没传"误报成 sha 校验失败
+  [ -d java ] || die "节点目录缺 java/ 物料(distribute.sh 未传输 Java?), 请重跑: ./distribute.sh <节点名>"
+  ( cd java && sha256sum -c jdk.sha256 --quiet ) || die "Java 包 sha256 校验失败 (java/jdk.sha256)"
   mkdir -p "$JDIR"
   for v in "${JAVA_VERSIONS[@]}"; do
     [ -f "./java/$v.tar.gz" ] || die "缺少 java/$v.tar.gz"

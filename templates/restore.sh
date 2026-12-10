@@ -29,10 +29,10 @@ if [ -f "$DIR/backup.conf" ]; then
   # shellcheck disable=SC1090
   source "$DIR/backup.conf"
 elif [ -f "$DIR/.env" ]; then
-  MYSQL_ROOT_PASSWORD="$(grep -E '^MYSQL_ROOT_PASSWORD=' "$DIR/.env" | head -1 | cut -d= -f2- | sed 's/^"//; s/"$//')"
-  POSTGRES_PASSWORD="$(grep -E '^POSTGRES_PASSWORD=' "$DIR/.env" | head -1 | cut -d= -f2- | sed 's/^"//; s/"$//')"
-  MONGO_USER="$(grep -E '^MONGO_INITDB_ROOT_USERNAME=' "$DIR/.env" | head -1 | cut -d= -f2- | sed 's/^"//; s/"$//')"
-  MONGO_PASSWORD="$(grep -E '^MONGO_INITDB_ROOT_PASSWORD=' "$DIR/.env" | head -1 | cut -d= -f2- | sed 's/^"//; s/"$//')"
+  MYSQL_ROOT_PASSWORD="$(grep -E '^MYSQL_ROOT_PASSWORD=' "$DIR/.env" | head -1 | cut -d= -f2- | sed 's/^"//; s/"$//' || true)"
+  POSTGRES_PASSWORD="$(grep -E '^POSTGRES_PASSWORD=' "$DIR/.env" | head -1 | cut -d= -f2- | sed 's/^"//; s/"$//' || true)"
+  MONGO_USER="$(grep -E '^MONGO_INITDB_ROOT_USERNAME=' "$DIR/.env" | head -1 | cut -d= -f2- | sed 's/^"//; s/"$//' || true)"
+  MONGO_PASSWORD="$(grep -E '^MONGO_INITDB_ROOT_PASSWORD=' "$DIR/.env" | head -1 | cut -d= -f2- | sed 's/^"//; s/"$//' || true)"
 fi
 BACKUP_DIR="${BACKUP_DIR:-$BACKUP_DIR_CFG}"
 [ -d "$BACKUP_DIR" ] || die "备份目录不存在: $BACKUP_DIR"

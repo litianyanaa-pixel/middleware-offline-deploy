@@ -1419,6 +1419,14 @@
       "arm64": "warehouse/packages/aarch64/docker-compose-linux-aarch64"
     }
   },
+  "sshpass": {
+    "_comment": "多机分发用: 部署机'输一次密码->推公钥转免密'必需, distribute.sh 自动补装到 ~/.local/bin。取 EPEL7 rpm 提取二进制(glibc 2.17 兼容, CentOS 7+ 全适用), 备料: python prepare_cluster.py --download",
+    "version": "1.06",
+    "packages": {
+      "amd64": "warehouse/packages/x86_64/sshpass-linux-x86_64",
+      "arm64": "warehouse/packages/aarch64/sshpass-linux-aarch64"
+    }
+  },
   "services": {
     "nginx": {
       "label": "NGINX",

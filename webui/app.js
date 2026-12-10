@@ -133,7 +133,7 @@ const EN_DICT = {
   "预览 / 打包": "Preview / Pack", "生成预览": "Generate Preview", "开始打包": "Start Packing", "取消打包": "Cancel",
   "正在打包": "Packing", "复制当前内容": "Copy contents",
   "查看 docker-compose / .env / manifest 最终内容; 确认无误后": "inspect final docker-compose / .env / manifest; when confirmed",
-  "服务器部署: 解压后进入目录执行  ./deploy.sh  (root)": "Server deploy: extract, enter the dir and run  ./deploy.sh  (root)",
+  "服务器部署: 解压后进入目录执行  ./deploy.sh  (root; 多机节点自动分发, 未免密会提示输一次密码)": "Server deploy: extract, enter the dir and run  ./deploy.sh  (root; multi-host nodes auto-distributed, one-time password prompt if no SSH keys)",
   "服务器零手工配置": "zero manual config on the server", "幂等可重跑": "idempotent, safe to re-run",
   "产物大小": "Artifact size", "原始物料": "raw materials",
   "备份计划(crontab):": "backup plan (crontab):", "提示:": "Notes:", "将打包镜像:": "images to pack:",
@@ -223,7 +223,7 @@ const EN_DICT = {
   "基础设施与中间件 → 生成编排 → 按需打包 → 服务器零交互部署": "Infrastructure & middleware → orchestration → pack on demand → zero-touch server deploy",
   "中间件底座": "Middleware base", "Docker/Compose 离线安装, 为 Kubernetes 与中间件提供运行底座": "Docker/Compose & Java runtime offline install; the runtime base for Kubernetes and middleware",
   "Docker/Compose 与 Java 运行时离线安装, 为 Kubernetes 与中间件提供运行底座": "Docker/Compose & Java runtime offline install; the runtime base for Kubernetes and middleware",
-  "K8s 集群与中间件多机部署的节点均从本池选择; K8s 密码登录即可(kk 自带 SSH 客户端)": "Both K8s and multi-host middleware nodes come from this pool; password SSH is fine (kk ships its own client)",
+  "K8s 集群与中间件多机部署的节点均从本池选择; SSH 密码仅保存在本打包器(不写入离线包), 服务器部署时未配免密会提示输入一次密码并自动转免密": "Both K8s and multi-host middleware nodes come from this pool; SSH passwords stay in this packer only (never bundled), and deploy.sh asks for the password once to set up passwordless SSH",
   "中间件默认部署在交付包所在服务器(运行 deploy.sh 的机器); 跨服务器部署请在中间件卡片配置多机拓扑": "Middleware deploys on the server hosting the bundle (the one running deploy.sh) by default; configure multi-host topology on the middleware cards to spread across servers",
   "已选 ": "Selected: ", "目标 ": "target ", "原始物料 ": "raw materials ", "打包后约为其": "packed ≈", "K8s 集群": "K8s cluster",
   "节点分发预览": "Node distribution", "集群 inventory": "Cluster inventory", "集群 config": "Cluster config",
@@ -417,7 +417,7 @@ const I18N = {
   sumErrTitle:'错误 · 阻断|Errors · Blocking', sumWarnTitle:'警告 · 可继续|Warnings · Can continue',
   sumInfoTitle:'信息|Info', sumImages:'将打包镜像:|Images to pack:',
   sumBackup:'备份计划 (crontab):|Backup plan (crontab):',
-  sumDeploy:'服务器部署: 解压后进入目录执行 ./deploy.sh (root)|Server deploy: extract, enter the dir and run ./deploy.sh (root)',
+  sumDeploy:'服务器部署: 解压后进入目录执行 ./deploy.sh (root; 多机包自动分发安装各节点, 未免密节点提示输一次密码)|Server deploy: extract, enter the dir and run ./deploy.sh (root; multi-host nodes are distributed automatically, one-time password prompt if no SSH keys)',
   sumNone:'无|None',
   sumPwdWeak:'弱密码|weak', sumPwdEmpty:'必填未填|empty', sumPwdIllegal:'含非法字符|illegal chars',
   jumpMaterials:'到「基础设施」查看物料仓库|Go to Infrastructure / Warehouse',
@@ -1072,7 +1072,7 @@ function renderPool(){
       '<button type="button" class="delrow" data-svdel="'+i+'" title="移除">×</button></div>';
   });
   html += '</div><button type="button" class="addport wide" data-svadd="1">+ 添加服务器</button>'+
-    '<div class="hint" style="margin-top:7px">K8s 集群与中间件多机部署的节点均从本池选择; K8s 密码登录即可(kk 自带 SSH 客户端)</div>'+
+    '<div class="hint" style="margin-top:7px">K8s 集群与中间件多机部署的节点均从本池选择; SSH 密码仅保存在本打包器(不写入离线包), 服务器部署时未配免密会提示输入一次密码并自动转免密</div>'+
     '<div class="hint" style="margin-top:4px">中间件默认部署在交付包所在服务器(运行 deploy.sh 的机器); 跨服务器部署请在中间件卡片配置多机拓扑</div>';
   box.innerHTML = html;
   bindPoolEvents(box);
@@ -3043,7 +3043,7 @@ async function poll(){
         (s.result.warnings.length ? '\n提示:\n- ' + s.result.warnings.join('\n- ') : '');
       msg('打包完成!\n' + s.result.path + ' (' + s.result.size_mb + ' MB)\n' +
           '已生成同名 .sha256 校验文件, 与压缩包一起拷贝到服务器可在部署时自动校验完整性\n\n' +
-          '服务器部署: 解压后进入目录执行  ./deploy.sh  (root)', 'ok');
+          '服务器部署: 解压后进入目录执行  ./deploy.sh  (root; 多机节点自动分发, 未免密会提示输一次密码)', 'ok');
       $('#mOpen').classList.remove('hidden');   // 完成即给「打开本地目录」直达 dist/
     }
   }

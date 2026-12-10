@@ -125,7 +125,9 @@ cd <project>-offline
 > the machine where you run `./deploy.sh`; nginx/redis/mysql all run locally on it.
 > To spread across servers (MySQL replication / Redis sentinel / Kafka cluster), configure the
 > **multi-host topology** on the middleware cards in the packer UI and pick nodes from the
-> server pool — only then does the bundle include `distribute.sh`.
+> server pool — only then does the bundle include `distribute.sh`
+> (deploy.sh chains it automatically; nodes without SSH keys prompt once for a password
+> and are switched to passwordless, see "Multi-Host Deployment").
 
 Script behavior (numbers match the terminal's 【n/9】 output, all idempotent, safe to re-run):
 
@@ -326,17 +328,31 @@ The bundle then also contains `nodes/<node>/` (self-contained per-node packages)
 `distribute.sh` in the bundle root. Deployment flow:
 
 ```bash
-# 1) Main host: extract, deploy local services (middleware not multi-hosted, e.g. nginx/redis)
+# 1) Main host: extract — one command deploys everything
 tar -xzf <bundle>.tar.gz && cd <bundle>
-./deploy.sh                 # run as root, fully unattended
-
-# 2) Distribute & install remaining nodes (master nodes first, automatically ordered)
-./distribute.sh             # all nodes; password mode needs sshpass, or use ssh-copy-id
-./distribute.sh <node>      # re-install a single node (idempotent, replication rebuilt)
+./deploy.sh                 # run as root; auto-installs nodes/ first (databases before
+                            # services), imports schemas into the master, then starts
+                            # local services
+# 2) (optional) re-install a single node (idempotent, replication rebuilt)
+./distribute.sh <node>
 ```
+
+deploy.sh automatically chains distribute.sh (set `MW_SKIP_NODES=1` to keep the manual
+two-step flow). Node authentication order: **passwordless SSH -> `MW_SSH_PASSWORD` env
+(unattended) -> one interactive password prompt**. On the first run, nodes without SSH keys
+prompt once for a password (not echoed, never persisted); the script pushes the deploy
+machine's public key to each node and switches to passwordless SSH, so re-runs need no
+input. sshpass is bundled (`packages/<arch>/sshpass-linux-*`) and auto-installed — offline
+servers need no yum. Note: the interactive password is a single shared password; with
+per-node distinct passwords, run `ssh-copy-id` manually for the differing nodes. Server-pool
+passwords live only in the local packer and are **never written into the bundle**.
 
 Key behaviours (all idempotent):
 
+- **Database before services**: deploy.sh order is node distribution (master before
+  replicas) -> schema import into the master -> compose up local services -> health checks;
+  partial node failures do not block the main host — the deploy summary and
+  部署报告.txt list per-node results with a re-install command
 - Node packages are extracted to `$DEPLOY_DIR/nodes/<node>/` on each target, never mixing with
   the main deploy dir; when a master node IS the main host, it is installed **in place** (no
   ssh/tar round-trip)
@@ -344,6 +360,11 @@ Key behaviours (all idempotent):
   retagging) -> compose up -> health wait -> init SQL (repl account on masters; replicas run
   `STOP+RESET` before re-configuring replication, safe to re-run) -> `super_read_only`
   write protection on replicas
+- **Docker auto-bootstrap on nodes**: nodes without Docker get the bundle's
+  `packages/<arch>/docker-*.tgz` pushed by distribute.sh, then `install-node.sh` installs
+  Docker offline (same systemd units and daemon.json as the main host; data-root from the
+  pack config; existing daemon.json is left untouched). No manual step. A node is only
+  skipped if the bundle lacks the Docker tgz or the node has no systemd — flagged in the summary
 - Verify replication: `docker exec mysql8 mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -e "SHOW REPLICA STATUS\G"`
   (`SHOW SLAVE STATUS\G` on 5.7; look for IO/SQL threads = Yes and Seconds_Behind = 0)
 - Uninstall: run `./uninstall.sh --purge-data --yes` in the main dir and in each `nodes/<node>/`
