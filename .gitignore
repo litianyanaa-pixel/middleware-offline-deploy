@@ -39,3 +39,7 @@ example-config.json
 # 根目录的历史 kubekey 试验目录(源码已收编入库: third_party/kubekey, 按 Apache-2.0 分发)
 /kubekey/
 .workbuddy/
+
+# 真实项目的打包配置(含明文密码, 只留本地)与软著申报材料(行政文件, 不入代码库)
+tool-borrow.config.json
+/软著登记材料/
