@@ -70,6 +70,10 @@ _COMPOSE = """
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      # 数据目录必须显式指向挂载卷: wrapper 生成最终 server.properties 时会丢掉镜像自带
+      # 的 log.dirs(真机实测回退到 Kafka 内建默认 /tmp/kafka-logs), 不设该项则挂载
+      # ./kafka/data 形同虚设, 容器重建后消息与 KRaft metadata 全丢
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
       CLUSTER_ID: AsRf1X5vZU3qNYJowN/FcA
     ports:
       - "%(port)d:9092"

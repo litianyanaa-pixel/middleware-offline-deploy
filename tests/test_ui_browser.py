@@ -168,6 +168,33 @@ def test_ui_full_wizard_flow(page):
     assert not errors, "页面存在 JS 错误: %s" % errors[:5]
 
 
+def test_ui_mysql_lower_case_toggle_flows_to_export(page):
+    """MySQL 表名大小写不敏感开关: 步骤 2 部署形态勾选后, 导出配置携带该开关 (预览/打包链路
+    由 tests/test_packer.py 的 gen_compose 断言覆盖)"""
+    pg, errors, ctx = page
+    _step(pg, 2)
+    lc = pg.locator('#topoBox input[data-lc="mysql8"]')
+    assert lc.count() == 1, "MySQL 8.0 部署形态应有表名大小写不敏感开关"
+    assert not lc.is_checked()
+    lc.scroll_into_view_if_needed()
+    _shot(pg, "06-lowercase-off.png")
+    lc.click()
+    pg.wait_for_timeout(300)
+    assert lc.is_checked()
+    _shot(pg, "07-lowercase-on.png")
+    _step(pg, 5)
+    pg.locator("#btnPreview").click()
+    pg.wait_for_function(
+        "document.querySelector('#previewPre') && document.querySelector('#previewPre').innerText.length > 50",
+        timeout=30000)
+    # 导出配置必须带 schema_version 与开关值(契约 _CONFIG_KEYS.features 指纹覆盖)
+    with pg.expect_download(timeout=15000) as dl:
+        pg.locator("#btnExport").click()
+    cfg = json.loads(Path(dl.value.path()).read_text(encoding="utf-8"))
+    assert cfg["features"]["lower_case_mysql8"] is True
+    assert not errors, "页面存在 JS 错误: %s" % errors[:5]
+
+
 def test_ui_readiness_reports_blockers(page):
     """制造端口冲突 -> 底部就绪度与步骤条应显示阻塞项"""
     pg, errors, ctx = page

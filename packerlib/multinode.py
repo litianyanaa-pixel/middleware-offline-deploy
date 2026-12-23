@@ -95,6 +95,9 @@ def _node_mysql_block(cfg, catalog, svc, role, replica_no=1):
     """多机 MySQL 节点 compose 块; role: master / replica; 容器名统一 mysql"""
     meta = catalog["services"][svc]
     ports = cfg["ports"]
+    # 表名大小写不敏感(lower_case_table_names=1): 主库/从库必须一致, 否则复制中断
+    lc_flag = "      - --lower-case-table-names=1\n" \
+        if ((cfg.get("features") or {}).get("lower_case_" + svc)) else ""
     if role == "master":
         host_port = ports[svc]
         sid = 1
@@ -125,7 +128,7 @@ def _node_mysql_block(cfg, catalog, svc, role, replica_no=1):
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_unicode_ci
       - --default-authentication-plugin=mysql_native_password
-%(repl_flags)s    healthcheck:
+%(lc)s%(repl_flags)s    healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p\\"$$MYSQL_ROOT_PASSWORD\\""]
       interval: 10s
       timeout: 5s
@@ -137,6 +140,7 @@ def _node_mysql_block(cfg, catalog, svc, role, replica_no=1):
         "cn": svc,
         "host_port": host_port,
         "init_vol": "\n      - ./%(cn)s/init:/docker-entrypoint-initdb.d" % {"cn": svc} if role == "master" else "",
+        "lc": lc_flag,
         "repl_flags": "".join("      - %s\n" % f for f in repl_flags),
     }
 

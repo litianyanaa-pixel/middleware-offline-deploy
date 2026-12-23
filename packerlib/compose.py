@@ -179,6 +179,9 @@ def gen_compose(cfg, catalog):
             continue
         meta = catalog["services"][s]
         repl_flags = []
+        # 表名大小写不敏感(lower_case_table_names=1): 主库/从库必须一致, 否则复制中断
+        lc_flag = "      - --lower-case-table-names=1\n" \
+            if (features or {}).get("lower_case_" + s) else ""
         if s in ("mysql8", "mysql57") and topology.get(s) == "master-slave":
             # 主库: 开启 binlog + GTID, 供从库自动同步 (两代的 binlog 过期参数名不同)
             # 注意: MySQL 8.0 没有 binlog-expire-logs-days, 7 天对应 binlog_expire_logs_seconds=604800
@@ -205,7 +208,7 @@ def gen_compose(cfg, catalog):
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_unicode_ci
       - --default-authentication-plugin=mysql_native_password
-%(repl_flags)s    healthcheck:
+%(lc)s%(repl_flags)s    healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p\\"$$MYSQL_ROOT_PASSWORD\\""]
       interval: 10s
       timeout: 5s
@@ -214,7 +217,7 @@ def gen_compose(cfg, catalog):
     networks:
       - app-network""" % {"svc": s, "image": svc_image(cfg, s, meta),
                           "port": ports[meta["ports"][0]["key"]], "dir": meta["data_dir"],
-                          "extra_ports": extra_lines(s),
+                          "extra_ports": extra_lines(s), "lc": lc_flag,
                           "repl_flags": "".join("      - %s\n" % f for f in repl_flags)})
         if s in ("mysql8", "mysql57") and topology.get(s) == "master-slave":
             # 从库: 只读, GTID 自动定位, 不挂 init 目录(数据由主库复制而来); 数量 1-2 可选
@@ -244,7 +247,7 @@ def gen_compose(cfg, catalog):
       - --log-bin=mysql-bin
       - --gtid-mode=ON
       - --enforce-gtid-consistency=ON
-      # 只保留 read-only: super-read-only 会让官方镜像首启初始化(root 也被拒写)直接失败
+%(lc)s      # 只保留 read-only: super-read-only 会让官方镜像首启初始化(root 也被拒写)直接失败
       # super_read_only 由 deploy.sh 在复制链路验证通过后运行时置位(幂等)
       - --read-only=ON
     healthcheck:
@@ -258,7 +261,8 @@ def gen_compose(cfg, catalog):
                           "image": svc_image(cfg, s, meta),
                           "rport": ports[_rport],
                           "dir": _rsvc,
-                          "sid": 2 + _r})
+                          "sid": 2 + _r,
+                          "lc": lc_flag})
 
     # ---- Redis ----
     if "redis" in services and not is_multihost(cfg, "redis"):

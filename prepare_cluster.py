@@ -800,10 +800,27 @@ def ensure_registry_image(ccat, kube_ver="", arch=ARCH, progress_cb=None, abort_
     return out.stat().st_size / 1048576, []
 
 
-def ensure_service_images(items, progress_cb=None, abort_check=None):
+def _tar_image_arch(path):
+    """读 docker save tar 内首个镜像的 architecture 字段(纯标准库, 不依赖 docker)。
+    占位 tar(仅 PLACEHOLDER readme, 无 manifest.json)或解析失败返回 None(视为跳过校验)。"""
+    try:
+        with tarfile.open(path) as t:
+            mf = json.load(t.extractfile("manifest.json"))
+            for entry in mf:
+                cfg_name = entry.get("Config")
+                if cfg_name:
+                    return (json.load(t.extractfile(cfg_name)) or {}).get("architecture")
+    except (tarfile.TarError, KeyError, ValueError, OSError):
+        return None
+    return None
+
+
+def ensure_service_images(items, progress_cb=None, abort_check=None, arch=None):
     """补齐中间件服务镜像 tar(可被 packer 导入)。items: [(镜像 ref, 目标 tar Path)]。
-    已有 tar(>1MB) 视为缓存命中跳过; 缺失则 docker pull(国内源逐个尝试) -> retag 原生
-    ref -> docker save 单镜像 tar(单镜像 save 实测可靠, 规避 Docker Desktop 流式导出 502)。
+    已有 tar(>1MB) 视为缓存命中跳过; 缺失则 docker pull(国内源逐个尝试, 带 --platform
+    按目标架构拉取) -> retag 原生 ref -> docker save 单镜像 tar(单镜像 save 实测可靠,
+    规避 Docker Desktop 流式导出 502)。save 后校验 tar 内镜像架构与目标一致, 不一致
+    (如上游无 arm64 版本时 docker 仍拉到宿主机架构镜像)则删除 tar 记为失败, 绝不落盘假料。
     返回 (saved_mb: float, failed_refs: [ref])"""
     saved = 0.0
     failed = []
@@ -838,7 +855,8 @@ def ensure_service_images(items, progress_cb=None, abort_check=None):
                 abort_check()
             if progress_cb:
                 progress_cb("src", "%s 拉取源 %d/%d: %s" % (ref, si + 1, len(cands), src), 1, 1)
-            r = _docker("pull", src, timeout=1800, abort_check=abort_check)
+            pull_args = ("pull", "--platform", "linux/" + arch, src) if arch else ("pull", src)
+            r = _docker(*pull_args, timeout=1800, abort_check=abort_check)
             if r.returncode == 0:
                 if src != ref:
                     _docker("tag", src, ref)
@@ -856,6 +874,13 @@ def ensure_service_images(items, progress_cb=None, abort_check=None):
                 ok = False
             else:
                 tmp.replace(out)
+                if arch:   # 架构复核: 上游无对应架构镜像时 docker 可能回拉宿主机架构
+                    real = _tar_image_arch(out)
+                    if real and real != arch:
+                        out.unlink(missing_ok=True)
+                        warn("%s 拉到的镜像架构为 %s, 与目标 linux/%s 不符 (上游可能无该架构版本), 已删除"
+                             % (ref, real, arch))
+                        ok = False
         if progress_cb:
             if ok:
                 progress_cb("downloaded", ref, 1, 1)

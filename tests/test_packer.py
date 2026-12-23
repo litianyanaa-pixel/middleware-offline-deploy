@@ -198,6 +198,60 @@ def test_kafka_cluster_topology_ports(catalog):
         assert key in cfg["ports"]
 
 
+def test_kafka_single_node_persists_log_dirs(catalog):
+    """单节点 apache/kafka 形态必须显式设 KAFKA_LOG_DIRS 指向挂载卷:
+    镜像 wrapper 生成最终配置时会丢掉自带 server.properties 的 log.dirs, Kafka
+    回退内建默认 /tmp/kafka-logs(真机 docker run 实测), 不设该项则 ./kafka/data
+    挂载形同虚设, 容器重启消息与 KRaft metadata 全丢(2026-12-21 真机踩坑)。
+    集群/多机形态走 bitnami(/bitnami/kafka 即其持久化根), 不经此路径。"""
+    cfg, _ = packer.validate_config(make_cfg(None, services=("kafka",)), catalog)
+    compose = packer.gen_compose(cfg, catalog)
+    assert "KAFKA_LOG_DIRS: /var/lib/kafka/data" in compose
+    assert "./kafka/data:/var/lib/kafka/data" in compose
+    # 集群形态回归: bitnami 三节点仍挂自己的持久化根
+    cfg3, _ = packer.validate_config(
+        make_cfg(None, services=("kafka",), topology={"kafka": "cluster"}), catalog)
+    compose3 = packer.gen_compose(cfg3, catalog)
+    assert "./kafka1/data:/bitnami/kafka" in compose3
+    assert "KAFKA_LOG_DIRS" not in compose3   # bitnami 默认即持久化根, 不需要也不得混用
+
+
+def test_mysql_lower_case_table_names(catalog):
+    """表名大小写不敏感(lower_case_table_names=1): 开关开启时主库/从库/多机节点
+    compose 都带该参数且主从一致; 默认关闭不出现; 未选服务/关闭后不留配置残留。"""
+    flag = "--lower-case-table-names=1"
+    # 默认关闭
+    cfg, _ = packer.validate_config(make_cfg(None, services=("mysql8",)), catalog)
+    assert cfg["features"]["lower_case_mysql8"] is False
+    assert flag not in packer.gen_compose(cfg, catalog)
+    # 开启(单机): 服务块带参数
+    cfg, _ = packer.validate_config(
+        make_cfg(None, services=("mysql8", "mysql57"),
+                 features={"lower_case_mysql8": True, "lower_case_mysql57": True}), catalog)
+    assert cfg["features"]["lower_case_mysql8"] is True
+    compose = packer.gen_compose(cfg, catalog)
+    assert compose.count(flag) == 2
+    # 开启(主从): 主库 + 从库都带, 与主库一致否则复制中断
+    cfg, _ = packer.validate_config(
+        make_cfg(None, services=("mysql8",), topology={"mysql8": "master-slave"},
+                 replicas={"mysql8": 1}, features={"lower_case_mysql8": True}), catalog)
+    compose = packer.gen_compose(cfg, catalog)
+    assert compose.count(flag) == 2   # master + replica
+    # 开启(多机节点): 节点 compose 同样带参数
+    cfg = _mh_cfg(["mysql8"], {"mysql8": "master-slave"},
+                  {"mysql8": {"enabled": True, "master": 0, "replicas": [1]}},
+                  features={"lower_case_mysql8": True})
+    cfg, _ = packer.validate_config(cfg, catalog)
+    nodes = {n["server"]["ip"]: n for n in packer.gen_nodes(cfg, catalog)}
+    assert flag in nodes["10.0.0.11"]["compose"]   # 主库节点
+    assert flag in nodes["10.0.0.12"]["compose"]   # 从库节点
+    # 未选服务不残留: 只选 mysql8 时 lower_case_mysql57 被丢弃
+    cfg, _ = packer.validate_config(
+        make_cfg(None, services=("mysql8",),
+                 features={"lower_case_mysql8": False, "lower_case_mysql57": True}), catalog)
+    assert "lower_case_mysql57" not in cfg["features"]
+
+
 # ---------------------------------------------------------------- 物料盘点/补料脚本
 
 def _warehouse_complete(catalog):
@@ -1596,6 +1650,31 @@ def test_mysql_client_plugin_registered(catalog):
     # 复用 MySQL 8.0 服务端同一份镜像 tar, 不引入新物料
     assert meta["images"]["amd64"] == catalog["services"]["mysql8"]["images"]["amd64"]
     assert meta["images"]["arm64"] == catalog["services"]["mysql8"]["images"]["arm64"]
+
+
+# ---------------------------------------------------------------- XXL-Job 架构物料回归(自建 arm64 镜像看护)
+
+def test_xxljob_arm64_material_is_real(catalog):
+    """官方镜像仅 amd64; 3.5.0 的 arm64 tar 为自建镜像(官方 jar 换 arm64 JRE 基底)。
+    历史踩坑(2026-12-21): 补料逻辑曾把 amd64 打包机上拉的宿主机架构镜像错存成
+    arm64.tar, ARM 服务器部署到镜像校验才报错。此测试看护: (1) 3.5.0 声明 arm64
+    物料且文件存在; (2) tar 内镜像真实架构为 arm64; (3) 3.3.0/3.4.0 官方无 arm64,
+    不得声明 arm64 路径。"""
+    import tarfile
+    meta = catalog["services"]["xxljob"]
+    assert set(meta["supported_arch"]) == {"amd64", "arm64"}
+    for ver in ("3.3.0", "3.4.0"):
+        assert "arm64" not in meta["versions"][ver]["images"]
+    v35 = meta["versions"]["3.5.0"]["images"]
+    assert "arm64" in v35
+    p = ROOT / v35["arm64"]
+    assert p.is_file(), "缺自建 arm64 物料: %s" % p
+    with tarfile.open(p) as t:
+        mf = json.load(t.extractfile("manifest.json"))
+        archs = [json.load(t.extractfile(e["Config"])).get("architecture")
+                 for e in mf if e.get("Config")]
+    assert archs, "tar 缺镜像 config, 不是有效的 docker save 产物"
+    assert set(archs) == {"arm64"}, "arm64.tar 内混入了非 arm64 镜像: %s" % archs
 
 
 def test_mysql_client_validates_alone(catalog):

@@ -2,6 +2,14 @@
 
 按时间倒序记录每次功能与修复。`docs/` 演示站随前端改动同步更新。
 
+## 2026-12-23 新增: MySQL 表名大小写不敏感开关 (lower_case_table_names=1)
+
+用户需求: 数据库部署时要能选「大小写不敏感」。落成步骤 2 勾选 MySQL 5.7 / 8.0 后出现的部署形态开关「表名大小写不敏感 (lower_case_table_names=1)」: 勾选后生成的 docker-compose command 追加 `--lower-case-table-names=1`, 作用于该实例的全部容器——单机/主从(主库+从库必须一致否则复制中断)/多机节点(`multinode.py` 节点 compose 同样追加)。配置存 `features.lower_case_mysql8` / `features.lower_case_mysql57`(按实例独立开关), validate.py 归一化只保留已选服务的键, features 本就在契约 `_CONFIG_KEYS` 指纹内, 改开关即触发重部署 diff。UI 提示写明关键约束: **MySQL 8.0 该参数只在数据目录首次初始化时生效**, 已有数据的实例改此项会拒绝启动(需清空数据目录重新部署), 请在首次部署前确定; 5.7 改后重启生效。文案双语走 EN_DICT 词典, 未勾选 MySQL 时开关配置随 prunePx 清理不留残留。测试: `test_mysql_lower_case_table_names`(默认关闭不出现/开启时单机+主从主从库共 2 处/多机节点主从均带/未选服务键被丢弃) + 浏览器 `test_ui_mysql_lower_case_toggle_flows_to_export`(步骤 2 勾选 → 步骤 5 导出配置带 `features.lower_case_mysql8=true`); 后端 127 条、浏览器 22 条全绿。
+
+## 2026-12-21 真机踩坑修复: Kafka 日志目录持久化 + 镜像补料架构红线 + xxl-job arm64 物料验真
+
+三处真机部署暴露的问题一并修复。其一, 单节点 apache/kafka 镜像的 wrapper 生成最终 server.properties 时会丢掉自带 log.dirs, Kafka 回退内建默认 /tmp/kafka-logs(真机实测), `./kafka/data` 挂载形同虚设, 容器重建消息与 KRaft metadata 全丢——插件 compose 显式补 `KAFKA_LOG_DIRS: /var/lib/kafka/data`(集群/多机走 bitnami, 其默认持久化根即挂载点, 不受影响)。其二, `prepare_cluster.py ensure_service_images` 补料补 `--platform linux/<arch>` 按**目标架构**拉取, save 后新增 `_tar_image_arch()` 复核 tar 内 manifest 的 architecture 字段(纯标准库解析, 不依赖 docker), 不符即删 tar 报失败——否则 amd64 打包机会把宿主机架构镜像错存成 arm64.tar; `builder.py` 打包时传入 arch。其三, xxl-job 官方镜像仅 amd64, 上游无 arm64: versions.json 摘除 3.3.0/3.4.0 的虚假 arm64 物料路径并加注说明, 仅 3.5.0 保留自建 arm64 镜像(官方 jar 换 arm64 JRE 基底, 仅 FROM/COPY 无 RUN 不需 QEMU); 新增 `test_xxljob_arm64_material_is_real` 扫包内 Config.architecture 验真。
+
 ## 2026-12-07 修复: 未勾选 NGINX 时残留反代站点/子配置硬错挡预览
 
 用户实测暴露: 曾勾选 NGINX 并配置过子配置(或反代站点), 后来取消勾选 NGINX, 下次生成预览直接报错「配置了 NGINX 子配置, 但中间件未勾选 NGINX」——而取消勾选后这两张卡片在界面上是隐藏的, 残留数据看得见报错却摸不着删除入口, 对用户就是死局(只能重新勾选 NGINX 才能解除)。`validate_config` 里两处守卫(反代站点 / NGINX 子配置)从硬 `PackError` 改为**忽略归一为空 + 双语提醒**「本次忽略; 重新勾选 NGINX 即恢复生效」: 前端 `state.nginxConfs`/`state.proxies` 原样保留(localStorage 不丢), 重新勾选 NGINX 后子配置/站点原样回来; 契约指纹按归一化后的空列表计算, 不会因残留数据产生假 diff。该口径同时覆盖 Web 预览/打包、CLI `--config`、MCP `preview_pack` 三条入口。测试: `test_nginx_extra_confs_validate_and_normalize` 的「未勾选 NGINX」分支改断言忽略+提醒; 新增 `test_proxy_sites_ignored_when_nginx_unchecked`。

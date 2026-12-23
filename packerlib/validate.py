@@ -645,6 +645,11 @@ def validate_config(cfg, catalog):
     features["proxysql"] = features["proxysql_mysql8"] or features["proxysql_mysql57"]
     if features["proxysql"] and "proxysql" in services:
         raise PackError("读写分离为可选组件, 无需在中间件中单独选择|Read/write splitting is an optional component, not a middleware")
+    # 表名大小写不敏感(lower_case_table_names=1): 按实例开关, 仅对已选 MySQL 生效;
+    # MySQL 8.0 该参数只在数据目录首次初始化时生效, 已有数据实例改此项会拒绝启动
+    for s in ("mysql8", "mysql57"):
+        if s in services:
+            features["lower_case_" + s] = bool(features_raw.get("lower_case_" + s))
     cfg["features"] = features
 
     # 集群形态附加端口键(并入全局查重)

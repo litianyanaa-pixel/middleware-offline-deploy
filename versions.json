@@ -1630,22 +1630,20 @@
         "amd64",
         "arm64"
       ],
+      "note": "官方镜像仅 amd64; arm64 版为自建镜像(取官方 jar 换 arm64 JRE 基底), 仅 3.5.0 提供|Official image is amd64-only; arm64 is self-built (jar from official image on arm64 JRE base), 3.5.0 only",
       "needs_db": "xxl_job",
       "images": {
-        "amd64": "warehouse/images/xxl-job/3.3.0/amd64.tar",
-        "arm64": "warehouse/images/xxl-job/3.3.0/arm64.tar"
+        "amd64": "warehouse/images/xxl-job/3.3.0/amd64.tar"
       },
       "versions": {
         "3.3.0": {
           "images": {
-            "amd64": "warehouse/images/xxl-job/3.3.0/amd64.tar",
-            "arm64": "warehouse/images/xxl-job/3.3.0/arm64.tar"
+            "amd64": "warehouse/images/xxl-job/3.3.0/amd64.tar"
           }
         },
         "3.4.0": {
           "images": {
-            "amd64": "warehouse/images/xxl-job/3.4.0/amd64.tar",
-            "arm64": "warehouse/images/xxl-job/3.4.0/arm64.tar"
+            "amd64": "warehouse/images/xxl-job/3.4.0/amd64.tar"
           },
           "sql_upgrades": [
             "sql/xxl-job-upgrade-3.4.0.sql"

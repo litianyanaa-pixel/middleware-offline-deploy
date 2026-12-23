@@ -243,6 +243,8 @@ const EN_DICT = {
   "none (默认)": "none (default)", "multus (Pod 多网卡)": "multus (multi-NIC pods)",
   "启用 NodeLocalDNS (默认开)": "Enable NodeLocalDNS (on by default)",
   "MySQL 5.7 不支持 arm64": "MySQL 5.7 has no arm64 image",
+  "不支持 arm64, 已移除": "removed (no arm64 image)",
+  "不支持 arm64": "has no arm64 image",
   "已恢复上次填写的配置": "Restored your last configuration",
   "配置已导出, 可用 python packer.py --config 直接打包": "Config exported; pack with python packer.py --config",
   "配置已导入": "Config imported", "导入失败:": "Import failed:",
@@ -266,6 +268,11 @@ const EN_DICT = {
   "从库只读端口 13309 自动同步; 部署脚本按 5.7 语法 (CHANGE MASTER) 自动配置复制关系": "replica read-only port 13309 auto-syncs; deploy script configures replication using 5.7 syntax (CHANGE MASTER)",
   "哨兵: 从库端口 16380 只读; 应用侧使用 sentinel 协议 (redis-sentinel:26379, master 名称 mymaster) 实现故障自动切换":
     "Sentinel: replica port 16380 read-only; clients use sentinel protocol (redis-sentinel:26379, master name mymaster) for failover",
+  "表名大小写不敏感 (lower_case_table_names=1)": "Case-insensitive table names (lower_case_table_names=1)",
+  "库名/表名/列名比较不区分大小写; MySQL 8.0 该参数仅在首次初始化数据目录时生效, 已有数据的实例改此项会拒绝启动 (需清空数据目录重新部署), 请在首次部署前确定; 主从/多机节点自动统一生效":
+    "Database/table/column names are compared case-insensitively; on MySQL 8.0 this only takes effect when the data directory is first initialized — an instance with existing data will refuse to start after changing it (requires wiping the data directory and redeploying); decide before the first deployment; master-replica/multi-host nodes apply it uniformly",
+  "已开启表名大小写不敏感 (lower_case_table_names=1)": "Case-insensitive table names enabled (lower_case_table_names=1)",
+  "已恢复表名大小写敏感 (lower_case_table_names=0)": "Case-sensitive table names restored (lower_case_table_names=0)",
   "Kafka 部署形态": "Kafka Topology", "MySQL 8.0 部署形态": "MySQL 8.0 Topology",
   "MySQL 5.7 部署形态": "MySQL 5.7 Topology", "Redis 部署形态": "Redis Topology",
   "3 节点集群 · SASL 端口": "3-node cluster · SASL port",
@@ -1551,6 +1558,10 @@ function renderTopology(){
       '<label><input type="radio" name="topo_'+s+'" value="single" '+(m==='single'?'checked':'')+'><span>单机</span></label>'+
       '<label><input type="radio" name="topo_'+s+'" value="master-slave" '+(m==='master-slave'?'checked':'')+'><span>主从复制 (GTID)</span></label>'+
       '</div>';
+    html += '<div style="margin-top:10px"><label style="display:inline-flex;align-items:center;gap:7px;cursor:pointer">'+
+      '<input type="checkbox" data-lc="'+s+'" '+(state.features['lower_case_'+s]?'checked':'')+'>'+
+      '<span>表名大小写不敏感 (lower_case_table_names=1)</span></label>'+
+      '<div class="hint" style="margin-top:6px">库名/表名/列名比较不区分大小写; MySQL 8.0 该参数仅在首次初始化数据目录时生效, 已有数据的实例改此项会拒绝启动 (需清空数据目录重新部署), 请在首次部署前确定; 主从/多机节点自动统一生效</div></div>';
     if (m === 'master-slave'){
       html += '<div class="segs" style="margin-top:10px">'+
         '<label><input type="radio" name="reps_'+s+'" value="1" '+((state.replicas[s]||1)===1?'checked':'')+'><span>1 从库</span></label>'+
@@ -1711,6 +1722,13 @@ function renderTopology(){
     saveLocal(); renderDynamic();
     toast(c.checked ? ('已启用 '+nm+' 主从的读写分离 (独立 ProxySQL 实例, 镜像需补料: proxysql/proxysql 2.6.6)') : ('已关闭 '+nm+' 主从的读写分离'));
   });
+
+  // ---- 事件: 表名大小写不敏感开关 ----
+  box.querySelectorAll('input[data-lc]').forEach(c => c.onchange = () => {
+    state.features['lower_case_' + c.dataset.lc] = c.checked;
+    saveLocal();
+    toast(c.checked ? '已开启表名大小写不敏感 (lower_case_table_names=1)' : '已恢复表名大小写敏感 (lower_case_table_names=0)');
+  });
 }
 /* 读写分离只对"已勾选 + 主从形态"的 MySQL 生效; 失去前提时清掉开关和端口, 避免配置残留 */
 function pxApplicable(s){
@@ -1718,29 +1736,41 @@ function pxApplicable(s){
 }
 function prunePx(){
   for (const s of ['mysql8', 'mysql57']){
+    if (!selected.has(s)) delete state.features['lower_case_' + s];   // 未勾选 MySQL 不留该配置
     if (pxApplicable(s)) continue;
     delete state.features['proxysql_' + s];
     delete state.ports['proxysql_' + s];
     delete state.ports['proxysql_' + s + '_admin'];
   }
 }
+/* 目录驱动: 服务不支持当前架构时返回整行双语提示, 支持则返回 null */
+function archBlockMsg(key, arch){
+  const meta = (CATALOG.services || {})[key];
+  if (!meta || (meta.supported_arch || ['amd64']).includes(arch)) return null;
+  const lb = trLabel(meta.label);
+  return arch === 'arm64'
+    ? (lb + ' 不支持 arm64|' + lb + ' has no arm64 image')
+    : (lb + ' 不支持 amd64|' + lb + ' has no amd64 image');
+}
 function toggleSvc(key){
-  if (key === 'mysql57' && $('#arch').value === 'arm64'){ toast('MySQL 5.7 不支持 arm64'); return; }
+  const why = archBlockMsg(key, $('#arch').value);
+  if (why){ toast(why); return; }
   if (selected.has(key)) selected.delete(key); else selected.add(key);
   prunePx();
   renderSvcGridSync();
 }
 function onArchChange(){
   const toArm = $('#arch').value === 'arm64';
-  const hadM57 = toArm && selected.has('mysql57');
+  // 架构切换后目录驱动清理: 移除不支持新架构的已选服务(如 MySQL 5.7 / XXL-Job 在 arm64 下)
+  const dropped = [...selected].filter(k => archBlockMsg(k, $('#arch').value));
+  dropped.forEach(k => selected.delete(k));
   const hadK8s = toArm && state.cluster.enabled;
-  if (hadM57) selected.delete('mysql57');
   prunePx();
   renderSvcGridSync(); renderClusterCard();
   // 切换后始终给出可见反馈, 避免误以为选择未生效; ARM 下自动取消的项单独说明
-  if (toArm && (hadM57 || hadK8s)){
+  if (toArm && (dropped.length || hadK8s)){
     const why = [hadK8s ? 'K8s 集群暂仅支持 x86_64, 已自动取消勾选' : '',
-                 hadM57 ? 'MySQL 5.7 不支持 arm64, 已移除' : ''].filter(Boolean).join('; ');
+                 ...dropped.map(k => trLabel((CATALOG.services[k] || {}).label) + ' 不支持 arm64, 已移除')].filter(Boolean).join('; ');
     toast('架构已切换: ARM (aarch64) — ' + why);
   } else {
     toast('架构已切换: ' + (toArm ? 'ARM (aarch64)' : 'x86_64 (amd64)'));

@@ -491,7 +491,7 @@ def pack(cfg, catalog, out_dir=None, progress=None):
         try:
             pm = _prepare_module()
             mw_saved, mw_failed = pm.ensure_service_images(mw_items, progress_cb=make_collect_progress_cb(prog),
-                                                           abort_check=prog.check)
+                                                           abort_check=prog.check, arch=arch)
         except PackError:
             raise   # 「打包已取消」直达打包线程, 不得被吞成 warning
         except Exception as e:
